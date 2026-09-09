@@ -1,0 +1,939 @@
+# Changelog
+
+本项目遵循 [Semantic Versioning](https://semver.org/)。
+
+## [Unreleased]
+
+### Added
+- **招聘 SOP Skill 随仓库分发**：`skills/` 下 4 个 Agent Skill（`boss-agent-cli-ops`
+  环境层 + 三条业务 SOP），覆盖「找人 → 筛选 → 触达 → 收简历 → 答复」全漏斗。
+  安装、宿主适配与平台支持见 `skills/README.md`，总说明见 `docs/sop-guide.md`。
+- `scripts/install_skills.py`：把 `skills/` 分发到本机 AI 宿主（Claude Code / 千问办公 /
+  Codex / Cursor，自动探测）。`skills/<名称>/SKILL.md` 是唯一真源，脚本只负责分发；
+  Cursor 不读 SKILL.md，转成 `.cursor/rules/*.mdc`。
+- `scripts/launch_boss_browser.py`：跨平台 CDP 调试浏览器启动器，替代
+  `scripts/launch-boss-browser.ps1`（已删除）。一份逻辑覆盖 Windows / macOS / Linux，
+  端口占用检测从 `Get-NetTCPConnection` 改为 `socket.connect_ex`。
+
+### Changed
+- **SOP 不再内置歧视性默认过滤条件。** 此前 `boss-recommend-greet` 把「仅限女性」写成
+  默认值、并把「性别过滤后无男性触达」列为验收项，与同文件「硬过滤由任务指定」的说明
+  自相矛盾，也与《妇女权益保障法》《网络招聘服务管理规定》及平台规则冲突。现在性别、
+  年龄、婚育等条件一律不作为默认项，仅在用户显式提出且有合规依据时执行。
+- **SOP 不再硬编码具体职位。** `boss-candidate-screening` 原先把某个真实
+  encryptJobId / jobId / 公司名写成默认参数；改为执行时用 `hr jobs list` 从后台读取并与
+  用户确认，城市同样不预设。
+- **Skill 跨平台、跨宿主。** 路径从 `%USERPROFILE%\...` 统一为 `~/...`，uv 工具目录改用
+  `uv tool dir` 定位而非写死；宿主专属工具名（PDF 提取 / 生成、文件交付）改为「能力 +
+  各宿主实现」对照表。三条 SOP 的重复段（前置体检、硬过滤口径、防风控节奏、防重复铁律、
+  付费边界、数据留存）下沉到 `boss-agent-cli-ops`，SOP 只写差异。
+- Skill frontmatter 收敛为 `name` + `description` 两个跨宿主通用键，版本号统一为 1.0.0
+  并移入正文。
+- `docs/sop-guide.md` 重写：原文描述的是本地技能包目录结构，引用的
+  `SOP说明.md` / `boss-agent-cli-repo/` / `fixes/` 等路径在本仓库并不存在；现按仓库真实
+  结构重写，并移除"向上游发 PR"与单一宿主安装两节。
+- 双语 README 重新维护：SOP Skill 章节从许可证之后前移到正文，README.en.md 补齐对称章节，
+  免责声明补充招聘歧视性条件的合规提示。
+
+### Removed
+- 移除与本仓库无关的推广与统计资产：`docs/marketing/`、`CONTRIBUTORS.svg` 与
+  `scripts/update_contributors.py`（及其 workflow）、`docs/assets/star-history*.svg`、
+  `demo/index.html` 与 `demo/llms.txt`（及 GitHub Pages workflow）、README 中的赞助位与
+  第三方推广块。
+- 清理 `evals/results/` 固定样本中残留的本机绝对路径（含用户名），改为仓库相对路径。
+
+### Fixed
+- **`RecruiterChatTabRequired` 构造签名与调用点不一致导致 `TypeError`。**
+  「自动打开沟通页」补丁在 `browser_client.py` 的抛出点传入了失败说明，但异常的
+  `__init__` 不接受参数——沟通页确实找不到时，用户拿到的是
+  `__init__() takes 1 positional argument but 2 were given`，而不是那条「请手动打开
+  chat/index 并重试」的指引。`__init__` 改为接受可选 message，不传时沿用默认指引。
+- **`hr reply` / `hr request-resume` 假失败导致重复触达（实测修复，2026-09-01）。**
+  `send_message_by_friend` 与 `exchange_request_by_friend` 在页面动作成功后仅靠
+  3s WS 监听窗口确认发送；窗口漏帧时误报
+  `no confirmed chat websocket send detected`，而消息实际已送达——调用方按错误
+  重试会对候选人重复触达且消息不可撤回。现在 WS 帧未匹配时执行**读后验证**：
+  回读 `chat_history`（最多 3 次、间隔 1s），历史中找到期望文本即返回成功
+  （`zpData.verified_via = "history"`）；仍找不到才报失败，并在失败 `zpData`
+  附 `history_verified: false` 证据，调用方可区分「确认未送达」与「无法确认」。
+  详见 `docs/field-notes-2026-09.md`。
+- **`hr request-resume` 报 `ExchangeResume confirm button not found`（实测修复，
+  2026-09-02）。** 确认弹层渲染可能晚于固定等待时间，且原选择器容器覆盖不全。
+  `clickPrimaryConfirm` 改为 4s 轮询重试，容器扩展至 `el-popover` / `el-dialog`
+  / `el-message-box` / `[class*=popper|dialog|modal|tooltip]`，确认词增加
+  「确认 / 同意」。
+- **`RECRUITER_CHAT_TAB_REQUIRED` 现在先尝试自动恢复（实测修复，2026-09-01）。**
+  CDP Chrome 无沟通页标签时，`_pick_chat_target_ws` 先通过 CDP `/json/new`
+  自动打开 `https://www.zhipin.com/web/chat/index`（仅导航，无点击无输入），
+  等待加载后重新枚举；仍失败才抛异常，且错误信息说明已尝试自动打开。
+- 新增 `docs/field-notes-2026-09.md`：Windows + CDP 环境下招聘者链路的实测
+  记录（安全验证页处理、消息方向判断、通道费用边界、Windows/PowerShell 编码
+  等 10 项），供二次安装与排障参考。
+
+### Added
+- **公开职位 lid 与浏览器职位卡片接口。** `JobItem` 新增 `lid` 字段（解析自列表响应
+  `raw.lid`，缺失时为空串，并随 `to_dict()` 序列化）——取 JD 全文需要 `securityId` + `lid`
+  两个参数，此前走 CLI 的调用方拿不到 `lid`。`BossClient` 新增 `job_card_browser(security_id, lid)`，
+  强制走浏览器通道获取职位卡片；既有 `job_card()` 的 httpx 优先行为完全不变。
+
+### Fixed
+- **stoken 静默刷新现在遵守 `browser_source` 策略表（Issue #387 seam 收尾）。** #410 把浏览器通道
+  选择收进策略表后，httpx 通道的 stoken 刷新（`_base_client._request` → `AuthManager.force_refresh`）
+  仍绕过策略：`stored-cookie` 下 stoken 过期照样会「CDP 不可用，降级到 headless」，起一个 headless
+  Chromium 带着本地 Cookie 访问平台。现在 `force_refresh` 接收 `browser_source`：fail-closed 来源
+  不再自动探测默认 CDP 端口（没给 `--cdp-url` 直接失败）、CDP 不可用时不再降级 headless，
+  抛带策略错误码（`CDP_UNAVAILABLE`）的 `BrowserSourceUnavailable`；智联显式来源下本地 Cookie 失效时
+  同样 fail-closed，不再打开登录页等扫码。`auto` / 未传参行为逐字不变。该参数尚未暴露到 CLI
+  （由 PR #404 接线），当前只影响程序化调用；信封层把该异常映射为策略错误码的 `display` 分支
+  随 PR #388 落地，在此之前兜底仍为 `NETWORK_ERROR`。
+- 修复 Bridge 已连接日常浏览器时 `chat` / `chatmsg` 仍先要求 CLI 本地 `wt2` 的问题（#386）。
+  Bridge 连接作为本切片的现有浏览器使用信号，走 `existing-browser` 策略的 Bridge → CDP
+  白名单，不读取本地凭据、不新建 context、不启动或降级到 headless；候选耗尽返回
+  `BROWSER_SESSION_NOT_FOUND` + `boss doctor`，真人浏览器指引放在 `operator_actions`。
+  Bridge 未连接时保留原 httpx、stoken 刷新和限流重试语义；本地无凭据仍返回
+  `AUTH_REQUIRED` + `boss login`。中英文风险边界与能力矩阵同步说明：连接存在不等于已验证目标页登录。
+
+### Changed
+- ROADMAP 中 `BrowserSessionProvider` 条目那句「绝不启动新实例、绝不触发登录、绝不静默回退
+  CDP/headless」按 #387 的决定限定为**仅在显式来源下**成立，`auto` 保持既有降级链；中英同步。
+
+## [1.20.0] - 2026-09-03
+
+> **升级提示（仅影响 `mcp` extra）**：`mcp` 依赖的**下界**从 `1.0.0` 提到 `2.1.0`
+> （区间 `mcp>=2.1.0,<3.0.0`）。主推的 `uvx --from boss-agent-cli[mcp] boss-mcp`
+> 每次现解析临时环境，不受影响；受影响的只有「把 `boss-agent-cli[mcp]` 装进一个
+> 还钉着 `mcp<2` 的长期共享环境」这种场景——请一并放开该环境里的 `mcp` 约束。
+> **MCP 线格式与工具集合一字未变**，宿主侧无需任何改动。
+
+### Changed
+- **适配 mcp 2.x Server API（Issue #398），依赖改为 `mcp>=2.1.0,<3.0.0`。** mcp 2.0 移除了
+  `@server.list_tools()` / `@server.call_tool()` 装饰器，改为
+  `add_request_handler(method, params_type, handler)`，且 handler 签名与返回类型一并改变
+  （`(ctx, params)` → `ListToolsResult` / `CallToolResult`）。SSE 与 streamable HTTP 两条传输
+  实现原样保留——本次只做适配，换实现是独立决策。
+  **MCP 线格式一字未变**：`Tool` 的字段名内部从 `inputSchema` 改成 `input_schema`，但 pydantic
+  别名保留，序列化仍输出 `inputSchema`，宿主侧无感知；源码里 71 处构造 kwarg 随之改名（mypy 的
+  pydantic 插件按字段名生成 `__init__`，不认别名）。
+  **上界保留**：上一次声明无上界导致所有全新安装解析到新大版本并崩溃，而 CI 锁着旧版本永远看不到。
+- `CONTRIBUTING.md` / `.en.md` 新增「新增 AI provider」一节，把 provider 的准入与移除写成明规则：
+  文档只写可用一次 API 调用证伪的陈述（不接受安全姿态、定价承诺、评级与会静默过期的规模数字）；
+  服务商自荐需提供可验证归属（企业域名邮箱或官方公开双向引用，不追溯）；端点连续两个 minor
+  版本不可用即直接移除，不走弃用周期、不算破坏性变更。第三条是前两条能够宽松的前提。
+- 按上述规则对齐既有条目：`docs/integrations/ai-models.md` / `.en.md` 的 Atlas Cloud 段落移除
+  59 个模型的全量清单（会随服务商上下线静默失真且无测试可守）与链接上的 UTM 追踪参数，
+  定性措辞压回与 `openrouter` 同一语域，并补回「可用模型以服务端实际支持为准」。
+  README 的赞助展示位不受影响——那是已披露的赞助关系，与 provider 文档条目是两回事。
+- **浏览器通道选择收敛为策略表驱动的单一分发点**（Issue #387 seam 第 2 片的前置改造，无对外行为变更）。
+  `BrowserSession._ensure_started` 原本是硬编码的 Bridge → CDP → headless 三级降级链，
+  中间只有两处插入缝隙；两个并行 PR 各自在其中一处插模式短路时，git 三方合并会干净通过、
+  不留冲突标记，合并后类上会出现两个互不感知的模式布尔，谁生效取决于插入位置且失效方向是
+  fail-open。现新增 `api/browser_source.py`：一张冻结的 `BrowserSourcePolicy` 表声明
+  「通道白名单 / 是否读本地凭据 / 能否新建 context / 能否启动浏览器 / 是否自动探测 CDP /
+  失败发什么码」，`_ensure_started` 变成对 `policy.channels` 的单个循环，类上只保留一个
+  `_policy` 属性。此后新增来源 = 表里加一行，物理上没有第二个插入点。
+  **`auto` 为默认且行为逐字不变**（三级降级链、headless 兜底、失败仍走既有 `NETWORK_ERROR` 兜底），
+  本次不暴露任何 CLI 选项、不新增任何错误码。新增 22 条结构门禁锁定上述性质。
+
+### Fixed
+- **修复设了 SOCKS 系统代理时每一条 httpx 命令都失败**（#412）。全仓四处 `httpx.Client`
+  都用默认 `trust_env=True`，即刻意尊重用户的系统代理；但 httpx 只有装了 `socksio` 才支持
+  `socks5://` scheme，否则在**构造 client 时**就抛 `ImportError`。于是设了
+  `ALL_PROXY=socks5://...` 的用户，`boss status` / `detail` / `favorites` 等每一条只读命令
+  都会失败——而那个 ImportError 被 `display.handle_auth_errors` 的兜底转成
+  `NETWORK_ERROR` + `recovery_action="重试"`，错误码与恢复动作双错，且这是个永远不会
+  因重试而改变的本地环境问题。依赖改为 `httpx[socks]`（拉 `socksio`，35KB、纯 Python、
+  零传递依赖），让代理**能用**而不是失败得好看。
+  CI runner 环境干净、没有代理变量，这条路径在门禁上永远是绿的，故补
+  `tests/test_system_proxy.py` 显式注入代理环境变量把它变成可观测的。
+- `boss ai config` 查看与写入现在都回显 `resolved_base_url`（解析后真正生效的端点）。此前查看模式
+  直出 `load_config()`，用户只设 `--provider` 时 `ai_base_url` 为空，实际地址来自
+  `PROVIDER_BASE_URLS` 查表却从不显示；而 `--provider` 没有 `click.Choice` 校验（自由字符串），
+  名字相近的 provider 记混或拼错时，API key 与简历全文会被发到另一家而界面上看不出任何差别。
+  该命令此前零测试覆盖，一并补齐 7 条。
+- 修复 `BrowserSession` 在 `_start_headless()` 或 playwright driver 启动抛错时泄漏 driver 进程：
+  `_pw` 已 `start()` 却永远不会 `stop()`，下一次 `request()` 会再起一个。现在启动失败路径统一
+  释放 driver。
+- 修复 `BrowserSession.close()` 之后通道标志残留：原实现只置 `_started = False`，`_is_cdp` /
+  `_is_bridge` 保留上一轮的值，导致 close 后重启时一个 headless 轮次可能走进 CDP 拆卸分支
+  而不关闭 browser。`close()` 同时改为真正幂等（已关闭时直接返回，不重复拆卸）。
+- 修复 TTY 下节流等待期间进度条静默不动的观感问题（#400）：`CrawlBudget.wait()` 在等待前把剩余秒数报给 `SearchProgress`，进度条显示一次性「节流等待 Ns…」提示；非 TTY / `--json` 路径与等待 0 秒场景输出完全不变。
+- 修复扫码登录在「首页预热」阶段卡住时永久挂起：BOSS 直聘首页在自动化下偶发长时间不完成加载，`page.goto` 超时后若仍对页面执行 `page.evaluate`（取 UA / stoken），patchright 会因执行上下文无法建立而无限阻塞，导致 `boss login` 卡死且不落盘凭证。现在 UA 改在已加载的登录页上提前采集；`_warm_home_for_runtime` 返回首页是否真正加载完成，仅在确认加载后才对页面 evaluate 提取 stoken，否则回退读取 cookie jar；并对首页导航超时增加「跳 `about:blank` 重置卡死导航后重试一次」，显著降低风控验证页/加载缓慢导致的 `Page.goto: Timeout 15000ms exceeded` 误报。`login_via_cdp` / `refresh_stoken` / `refresh_stoken_via_cdp` 同步加固；CDP 登录/刷新 stoken 也改为优先页面 evaluate、失败回退 cookie jar（安全验证跳转期间 `domcontentloaded` 可能未触发，但 `__zp_stoken__` 已写入 cookie jar）。
+- 修复 BOSS 收藏接口在 `isActive=true` 下仍混入失效职位时的静默误判：`favorites list` 现输出规范化 `job_status` 与状态计数，`favorites sync` 仅导入明确有效职位并报告 active/inactive/unknown 数量；缺失或未知状态不再默认有效。
+
+## [1.19.1] - 2026-08-27
+
+### Fixed
+- **修复全新安装的 `boss-mcp` 完全起不来。** `mcp` 此前声明为无上界的 `mcp>=1.0.0`，
+  而 mcp 2.0 重写了 `Server` API——`@server.list_tools()` / `@server.call_tool()` 全部移除，
+  改为 `add_request_handler`。`mcp_server` 在模块层就用这些装饰器，因此任何解析到 2.x 的
+  全新安装都直接 `AttributeError: 'Server' object has no attribute 'call_tool'`，
+  `boss-mcp` 连启动都做不到。已收紧为 `mcp>=1.0.0,<2.0.0`。
+  这不是 1.19.0 引入的：1.18.0 在 mcp 2.x 下有完全相同的崩溃，只是此前没人从 PyPI
+  全新装一次验过。issue #377 的报告人当时用了 `--with 'mcp<2.0'`，所以他们看到的是
+  `-32601` 而不是崩溃。
+  mcp 2.x 的适配另开 issue 跟踪，放开上界之前不做。
+
+### Added
+- CI 新增 `fresh_install` job：**刻意不走 `uv.lock`**，装构建产物、让依赖按 `pyproject`
+  的约束重新解析，再真跑一次 MCP 会话。此前所有 job 都锁着 1.x 依赖，因此
+  「CI 全绿、用户全崩」可以长期共存——这个 job 守的就是**门禁看到的与用户拿到的**
+  之间那道缝。红灯验证：移除 `mcp` 上界后该 job 以「initialize 没有收到响应」失败。
+
+## [1.19.0] - 2026-08-27
+
+### Fixed
+- 修正 CI docker job 的 `tools/list` 断言存在竞态：`printf` 写完三行就关闭 stdin，
+  MCP 服务器可能在回 `tools/list` 之前就因 EOF 退出，读端拿到空串报 `JSONDecodeError`
+  （已在 CI 上真实发生）。改为写完后保持 stdin 一段时间，并按 JSON-RPC `id` 认响应而非
+  依赖行序；`tools/list` 无响应时给出明确断言而不是解析错误。**一道会随机变红的门禁
+  等于没有门禁**——它会挡住无关的合并，正如同批修掉的 PTY 用例那样。
+- 修正 Docs 工作流的 `Check whitespace` 对**落后于 master 的 PR 一律假红**：
+  `git fetch --no-tags --depth=1 origin <base>` 只取到 base 的 tip 并留下浅克隆边界，
+  落后的 PR 分支算不出 merge base，`git diff --check A...B` 直接以
+  `fatal: origin/master...HEAD: no merge base` 退出 128——报出来像空白字符违规，
+  实际是这一步崩了。#382 / #383 / #390 三个外部 PR 的 `docs` 红灯都是这个原因，
+  且恰好是等得最久、落后最多的贡献者最容易撞上，还会被当成他们自己的问题。
+  去掉 `--depth=1` 即可（checkout 已用 `fetch-depth: 0`，这里只是补 `origin/<base>` 引用）。
+- **修复 MCP `tools/list` 从未注册：v1.18.0 的 MCP 入口对任何 host 都不可用。**
+  `mcp_server.list_tools` 缺失 `@server.list_tools()` 装饰器，`initialize` 握手正常，但 client
+  第一次列工具即 `-32601 Method not found`——73 个工具一个都拿不到。回归由 1.18.0 的
+  `mcp_server` 拆分引入，该拆分合并 33 分钟后即发版，没有留下暴露窗口。
+  四道门禁同时失效，故本次连门禁一起补（见下方 Added）：`tests/test_mcp_server.py` 用 mock 模块
+  顶替整个 `mcp` 包，装饰器在不在原理上观测不到；CI 的 stdio 握手只断言 `initialize`；
+  eval 跑离线 fixture 绕开协议层；`__all__` + `mcp-server/server.py` 的 re-export 让这个
+  未注册的孤儿函数在 ruff / mypy 眼里完全正常。
+- 脱敏放宽：`_SENSITIVE_KEY_PARTS` 是子串匹配，`ai_max_tokens` / `token_expires_in` 只因键名含
+  `token` 就被替换成 `[REDACTED]`。凭据必然是字符串或容器，故把 bool 豁免补完整为
+  `(bool, int, float, None)`，并加护栏测试锁定 `stoken` / `api_key` / `cookies` 等仍被脱敏。
+- 修正三个终端呈现缺陷：结果列表菜单每页重绘任务摘要框（此前被 `clear_before` 清掉）；
+  `render_run` 新增 `with_preview` 开关，浏览列表时职位不再被摘要框与可选菜单列两遍；
+  `search` 长任务在 TTY 下注入 `SearchProgress` 显示实时进度（管道 / `--json` 仍传原 logger）。
+- 修正 `tests/test_wizard.py` 的 PTY 用例假红：启动同步循环 5s 超时后**照样发送按键**，
+  此时 prompt_toolkit 尚未接管输入，按键被丢弃，最终报成「没退出」——把「启动慢」误诊为
+  「交互坏」，且不留任何线索。现在必须确认菜单真渲染出来才发按键，否则以「菜单未渲染」
+  失败并附上已捕获输出；期限放宽到 30s / 20s 并可用环境变量覆盖（命中同步标记即跳出，
+  快机器仍约 1s）。此前它曾在 CI 的 P0 baseline job 上超时并挡住合并，而同一 commit 的
+  五个测试矩阵 job 全过。
+
+### Added
+- MCP handler 注册守卫 `tests/test_mcp_handler_registration.py`：不查装饰器语法，直接问运行时
+  注册表 `server.request_handlers`。「装饰器名 → request 类型」的映射**从 SDK 自身反推**
+  （在全新 `Server` 上应用装饰器后 diff 注册表键），因此 SDK 将来新增 `list_prompts` /
+  `read_resource` 等 handler 时守卫覆盖面自动跟上，不需人工维护。同时断言 `tools/list` 经协议
+  发出的工具集合与 `mcp_tools.TOOLS` **逐名相等**（不引入硬编码计数）。两条测试刻意在子进程里
+  跑：`tests/test_mcp_server.py` 会 `sys.modules.setdefault("mcp", <mock>)`，一旦拿到 mock，
+  `request_handlers` 就是 MagicMock，守卫会静默变成恒真。
+- CI 的 docker job 在同一个 stdio 会话里补做 `tools/list`，断言工具列表非空且含 `boss_status`。
+  只断言 `initialize` 正是让上面那个回归发出去的原因。
+- 开放 assisted / research 下全部已实现能力，移除模式级 `COMPLIANCE_BLOCKED` 执行门
+  （错误码保留作历史协议兼容）；平台未实现的能力仍返回 `NOT_SUPPORTED`。
+- 新增共享 Workflow 持久化与纯终端 `boss wizard`：无子命令时默认进入向导，TTY 向导与
+  `--input-json` / `--resume` / MCP 共用同一个确定性 runner，状态落 SQLite 的
+  `workflow_runs` / `workflow_steps`。`schema` 与 MCP 同步暴露 `wizard` 与 `wizard_catalog`。
+- 增强 crawl 传输：登录态注入、页面内请求与回退，命中风控时保留浏览器便于续跑。
+- 信封 `hints` 拆为双受众通道：`next_actions` 给 Agent 执行的后继命令，`operator_actions` 给真人的
+  自然语言指引（扫码、去浏览器操作等）。判定标准是「是否需要人离开终端」，不是「是否需要确认」。
+  TTY 下 `display.render_operator_actions` **只渲染 `operator_actions`** 到 stderr——此前 TTY 分支
+  把 `hints` 整个丢弃，真人从来看不到任何提示。无 `operator_actions` 时零输出，既有命令的 TTY
+  行为逐字节不变。`SCHEMA_DATA["conventions"]` 新增 `hints` 与 `command_vs_wizard` 两块。
+- 新增向导入口登录门 `wizard/preflight.py`：登录检查从 goal 的第一个 step 前移到收集角色 /
+  平台 / 目标 / 参数之前——此前未登录时这五层选择全部白做。已登录时零输出零开销（本地文件读，
+  不预检浏览器内核）；未登录时可内联扫码登录并无缝进向导；浏览器内核缺失时先给
+  `patchright install chromium` 指引，不再开完浏览器才失败。headless 路径保持 `WAITING_INPUT`
+  不变（TTY 下人就在终端前，阻塞等扫码是刻意的；Agent 不能卡在子进程里空等）。
+- 向导未登录时 run 状态由 `failed` 改为 `WAITING_INPUT`，可 `--resume` 且保留已选的角色 /
+  平台 / 目标，不必从头重走。
+- 补齐候选者侧九个命令组（`stats` / `preset` / `watch` / `clean` / `ai-local` / `resume` / `ai` /
+  `crawl` / `agent`）共 63 处 `handle_output` 的 TTY 渲染分支，真人不再需要自己读 JSON 信封。
+  `display.py` 新增 `render_next_steps` / `render_action_result` / `render_list_result` /
+  `render_record_result` / `render_ai_result` 五个通用件；`render_ai_result` 不假设键名、只按值类型
+  呈现，并对所有值做 escape，避免 AI 输出里的方括号被 Rich 当标记解析。stdout 仍只有单行信封。
+- 向导整个多轮交互会话跑在 alternate screen（`\033[?1049h` / `\033[?1049l`）里：进入切、退出还原，
+  终端原有内容完好，不再往 scrollback 留残框——`clear_wizard_screen` 的 `\033[2J` 只清可视屏、
+  清不掉历史，这是「上滚看到多个框」的根因。用 context manager 保证还原（`commands/wizard.py`
+  有 59 处 `return` 且内部会 `raise SystemExit`，逐点还原必然漏）。单次 flag 路径
+  （`--status` / `--resume` / `--stop`）刻意不进备用屏，否则渲染完立刻被抹掉。菜单包进 `Frame`，
+  框标题为当前步骤；菜单支持 `←` / `Esc` 返回。
+
+## [1.18.0] - 2026-07-29
+
+### Added
+- 容器化落地：仓库自带的 `Dockerfile` 重写为多阶段 uv 构建（`uv sync --frozen` 严格按 `uv.lock` 安装，依赖不再漂移）+ 非 root 运行 + `.dockerignore` + `docker-compose.yml` + [Docker 接入文档](docs/integrations/docker.md)，并在 CI 新增 `docker` job 每次构建并验证 CLI 信封、MCP stdio 握手与非 root 身份。镜像定位刻意收窄为**只跑 MCP server 与只读 / 本地命令**：不含浏览器内核，`boss login` 仍在宿主机完成后挂载 `~/.boss-agent`（容器内 `HOME=/data`，故默认数据目录解析为 `/data/.boss-agent`）。不发布 registry 镜像。
+- P0 质量门禁新增离线 MCP 评测：`evals/run_eval.py --mode fixture`，产物写 CI 临时目录，避免污染入库的 `evals/results/`。
+- CI 矩阵补齐 Python 3.14；`scripts/` 纳入 ruff lint 门禁，并补齐 CI 冒烟路径。
+
+### Fixed
+- 修正 MCP 工具 `boss_favorites_list` 的 `page` 参数 schema：类型写成了 JSON Schema 不存在的 `"int"`（其余 105 个参数均为合法值），严格校验 schema 的 MCP 宿主可能因此拒掉该工具。同时给 `boss_crawl_status` / `boss_crawl_results` / `boss_crawl_shortlist` 的 9 个参数补上缺失的 `description`——Agent 依赖它判断该传什么值。新增三条契约测试守住这一整类问题（type 合法性、参数必须有 description、顶层结构与 required/items 完整性）。
+- `RecruiterPlatform` 抽象基类补齐两个已被命令层实际调用、却从未写进契约的方法：`send_message_by_friend`（`hr reply` 在用）与 `job_detail`（`hr jobs detail` 在用）。此前它们只存在于 `BossRecruiterPlatform` 实现里，任何新写的招聘者平台按 ABC 实现完都能通过类型检查，却会在这两条命令上运行时抛 `AttributeError`。
+- MCP 的 HTTP streaming 传输改用 `@asynccontextmanager` 声明 lifespan：此前是裸 async generator，会走 Starlette 的弃用路径并触发 `DeprecationWarning`。
+- MCP `_run_boss` 现在只接受 JSON 对象形式的 CLI 信封：解析结果非 dict 时（契约违例）返回 `CLI_ERROR` 信封，而不是把非 dict 结果透传给调用方。
+- GitHub Release 资产过滤改为只上传 `dist/*.whl` / `dist/*.tar.gz`，避免构建后端生成的 `dist/.gitignore` 被当成 `default.gitignore` 垃圾资产挂上 Release。
+
+### Changed
+- 将 1600+ 行的 `mcp_server.py` 拆为 `mcp_tools`（工具目录与合规过滤）、`mcp_args`（工具名 → CLI 参数映射）与精简后的服务器/传输层；公开符号原样再导出，`mcp-server/server.py` wrapper 与既有测试导入路径不变。
+- mypy 逐模块严格化白名单 120 → 130：纳入 `crawler/` 全部子模块、`commands/crawl.py`、`commands/_recruiter_platform.py`、`mcp_server.py`，以及拆分后的 `mcp_args.py` / `mcp_tools.py`。
+- `pyproject.toml` 显式钉死 ruff 规则集 `select = ["E4", "E7", "E9", "F"]`。此前未配置 `[tool.ruff.lint]`，门禁范围实际由所装 ruff 版本的隐式默认值决定——升级到 0.16.0 时默认集扩展到 I / BLE / RUF / UP / DTZ / S / PYI 等家族，同一份代码凭空多出 344 条报错。新增规则家族改为需单独提 PR 并连同修复一起评审。
+- 依赖刷新（`uv.lock`）：rich 14.3.3 → 15.0.0、uvicorn 0.46.0 → 0.51.0、pytest 9.0.3 → 9.1.1、ruff 0.15.8 → 0.16.0、websockets 16.0 → 16.1.1 等共 20 个包。rich 为大版本跨越，`display.py` 是全仓唯一使用方，已在加强断言后的渲染测试下逐项验证无行为变化。
+- 补齐渲染层断言并收紧 crawl / 招聘者平台实例化覆盖；codecov 项目门槛同步收紧。
+- README 首页 badge 行增加 MCP Toplist live rank（中英对称）。
+
+## [1.17.0] - 2026-07-27
+
+### Added
+- 新增 `boss favorites list/sync`：读取 BOSS 职位收藏（geekGetJob?tag=4）并同步到本地候选池，让 `boss ai analyze-jd/fit/resume-optimize/chat-coach` 能处理用户真正感兴趣的职位。默认只读、assisted 放行、用户主动触发；sync 远端只读拉取后本地 upsert（按稳定 job_id 去重，刷新动态 security_id 并保留首次收藏时间），list 单页预览不落库且输出脱敏 `security_id`/`job_id` 为 `[REDACTED]`（完整值落库后从 `shortlist list` 取，遵循现有导出脱敏约定）。MCP 仅暴露 `boss_favorites_list`（只读预览），sync 不对 MCP 暴露以保持 assisted 主动触发边界。查看职位详情需 sync 落库后用 `boss --json shortlist list` 取完整 `security_id`/`job_id`，再 `boss detail <security_id> --job-id <job_id>` 查看（list 预览已脱敏；detail 以 sid 为必填位置参数，httpx 快速通道只用 job_id）。
+- 搜索结果与详情输出新增原始岗位类型、规范化用工类型、每周实习天数、最短实习周期等字段；导出与索引缓存同步保留这些元数据。
+- 新增受限 Research Mode 的可恢复 BOSS crawl 工作流：独立 Chrome profile、固定请求/详情/墙钟/重试预算、SQLite checkpoint、停止开关、外置 Hook 完整性校验，以及脱敏 selector 导入本地候选池。MCP 保持 assisted-only，仅可读取或本地导入已有 crawl run。
+
+### Fixed
+- 修复 BOSS 直聘“实习”筛选错误映射为兼职参数的问题：请求参数改为 `jobType=1902`；明确仅搜索实习时，搜索、导出和批量打招呼会按响应中的真实岗位类型失败关闭，避免把全职、兼职或类型缺失的岗位误当作实习岗位。搜索缓存结构同步升级，避免复用旧版本产生的混合岗位缓存。
+
+## [1.16.0] - 2026-07-17
+
+### Added
+- 新增显式 `operating_mode` 双模式契约：默认 `assisted` 保持既有低风险阻断；用户主动设置 `research` 后，可启用策略注册表声明的浏览器协议、反调试、风控适配和受控采集研究能力。`boss schema` 同步暴露当前模式、可选模式和逐命令风险/数据分类。
+
+### Changed
+- 合规护栏升级为不可变能力策略注册表，CLI、schema 与默认 MCP 过滤从同一真源派生；旧内部配置 `low_risk_mode=false` 兼容映射到 `research`，但不再作为公开配置入口。
+
+## [1.15.0] - 2026-07-14
+
+### Added
+- 新增 `boss ai cover-letter <resume> [--jd <文本|@文件>|--job-id <id>] [--tone 简洁专业|热情积极|谨慎稳重] [--lang zh|en]`：基于本地简历与目标岗位起草求职信/自我介绍草稿，纯本地 + AIService、零平台请求，draft-only（只产出文本、不发送、不进敏感命令）；MCP 同步新增 `boss_ai_cover_letter`。
+
+### Removed
+- 移除 `config.json` 中 6 个从未被任何命令消费的死配置键（`default_city` / `default_salary` / `batch_greet_max` / `login_timeout` / `resume_default_template` / `resume_export_format`）：此前它们可经 `boss config set` 设置却静默无效，现改为按未知键明确拒绝；同时消除 `resume_export_format` 默认 `pdf` 与 `resume export` 命令默认 `json` 的自相矛盾。
+- 移除 `interviews` 命令中恒为假的 `_stub` 占位分支：`interview_data` 端点对 zhipin/zhilian 均已接通、无任何 client 再写入 `_stub`，故删除该死码及其 `capability: stub` hint（纯内部清理，正常输出不变）。
+
+### Changed
+- 命令层错误信封统一改用既有 `handle_platform_error_output`：当平台响应携带 `error.details`（主要是 `qiancheng` 占位响应）时，错误信封现在会带上 `details` 字段（新增字段，与已在用该 helper 的 `me` / `history` / hr `jobs` 命令口径一致）；BOSS 直聘 / 智联的真实响应不含该字段，输出不变。
+
+### Fixed
+- 修复智联招聘 CDP / 浏览器页面选择的域名校验：此前用 `"zhaopin.com" in url` 子串判断，可能被 `zhaopin.com.evil.example` 等伪造 hostname 误判为可信页面；改为 `urlparse().hostname` 精确匹配 `zhaopin.com` 及其子域（CodeQL `py/incomplete-url-substring-sanitization`，两处页面查找共用同一 host 判断）。
+- 修复 #334：CDP 模式下每次搜索/推荐等高风险操作都会在用户 Chrome 新开一个 BOSS 首页标签页并导航（观感为“反复自动新开/刷新页面”）。现优先复用用户已打开的 zhipin 标签页（精确 hostname 校验），不再多余新开与导航，`close()` 也不再关闭被复用的用户标签页；无已打开 zhipin 页时回退原新建行为。风控即停（code 36）逻辑不变。
+
+## [1.14.0] - 2026-06-25
+
+### Added
+- `boss shortlist` 新增本地标签、备注与离线对比能力：`shortlist add --tags/--note` 可在加入候选池时记录本地整理信息，`shortlist annotate` 支持增删标签和更新备注，`shortlist compare [--tag]` 仅从 SQLite 候选池读取并按标签本地过滤；MCP 同步新增 `boss_shortlist_annotate` / `boss_shortlist_compare`，默认低风险工具数 33 → 35。
+- 新增 `boss ai fit --resume <name> [--limit N]`：基于本地简历与候选池已缓存职位详情生成逐岗匹配度、能力缺口、关键词命中和建议；缺少详情的岗位只报告本地缺口并提示先执行 `boss detail`，不发起任何新增平台请求。
+- 新增 `boss ai suggest-keywords [--limit N]`：基于候选池职位分析推荐搜索关键词组合，零平台请求，纯本地 AI 辅助；MCP 同步新增 `boss_ai_suggest_keywords`。
+- 新增 `boss ai resume-optimize <name> --jd <text>|--job-id <id>`：基于目标岗位优化简历措辞（仅建议，不修改简历），支持从缓存读取职位描述，零平台请求；MCP 同步新增 `boss_ai_resume_optimize`，默认低风险工具数 35 → 37。
+
+### Changed
+- 转向 MCP-first：README / landing / docs 将 MCP（`uvx --from boss-agent-cli[mcp] boss-mcp`，33 个默认低风险 MCP 工具）列为 Agent 首选接入，移除 `npx skills add` 引导；MCP server 新增 server-level `instructions` 承载低风险与错误恢复 doctrine；独立 Agent Skill 仓库 boss-skill 退役。CLI 命令、JSON 信封与错误码不变，仍以 `boss schema` 为真源。
+- `boss search` 结果新增纯本地 `match_score`，福利筛选结果可用 `--sort score` 按匹配分降序输出；评分只使用已抓取字段与福利匹配注解，不改变翻页、详情补抓、节流或并发上限。
+- 修正 ROADMAP 多平台条目的智联状态漂移：父行此前仍写"智联为 v2.0 优先接入候选（2-3 周）"，与自身已勾选的 Week 2-3 子项（只读 + 写操作已实现）及 CHANGELOG 1.12.0「候选者侧已接通」矛盾；改为如实声明"智联候选者侧已接入"，保留拉勾/猎聘不接入与 51job backlog 结论。
+
+### Changed
+- 修正投稿模板内自相矛盾且陈旧的数字（命令数 34/33、招聘者子命令 7、MCP 工具 49/31、测试 1315、release 1.11.0），统一为当前准确值：35 顶层命令 / 9 招聘者子命令 / 33 默认低风险 MCP 工具 / 1467 测试 / release 1.13.1（其中"默认低风险 MCP 工具"取合规过滤后实际导出的 33 个，与 README.en 受测口径一致）。
+
+### Changed
+- 修正贡献者文档中指向已迁出路径 `skills/boss-agent-cli/SKILL.md` 的陈旧引用（`CONTRIBUTING.md` / `CONTRIBUTING.en.md` 添加新命令清单第 5 步改为 `docs/commands.md`、PR 模板指向独立仓库 boss-skill），消除迁出 SKILL 后遗留的误导。
+- 合并 `docs/blog/` 进 `docs/marketing/`：发布/推广文案归拢到单一目录，去除同类内容的双目录冗余。（两目录已于本次 fork 中移除）
+
+## [1.13.1] - 2026-06-16
+
+### Changed
+- `--welfare` 搜索的职位描述详情新增本地缓存（按稳定的 `job_id`/`encryptJobId` 键，TTL 24h）：重复或微调条件的 welfare 搜索复用已取描述，跳过对应 `job_card` 请求，减少平台请求量并加速重跑；不改变请求间隔与并发上限（合规姿态不变）。
+- `RequestThrottle` 改为线程安全：welfare 详情线程池并发调用下，加锁并预占下一次发送时刻，杜绝竞态导致的请求突发（突发更像爬虫，是合规风险）。
+
+### Fixed
+- `boss search` 浏览器通道冷启动削减两处无效等待（CDP 自动探测超时 3s→1s、headless 首页 networkidle 宽限 3s→0.8s），普通搜索实测 14.3s→10.0s（约 -30%），惠及全部搜索；零新增请求、不触碰风控节流。
+- `boss export` 缺少关键词时的 `INVALID_PARAM` 信封补充可执行 `recovery_action`，Agent 可程序化恢复。
+
+## [1.13.0] - 2026-06-11
+
+### Added
+- `boss platforms` 新增 `--platform` 单平台过滤，支持 `qiancheng` 与 `51job` 别名，仅读取本地能力元数据并保持未知平台的 `INVALID_PARAM` JSON 包络。
+- `boss platforms` 输出新增 `capability_status_legend`，解释 `available` / `not_supported` / `placeholder_only` / `low_risk_blocked` 的清晰语义，避免 Agent 将占位或低风险阻断误读为真实能力。
+- `boss schema` 错误码枚举补齐 login 链路 6 码（`LOGIN_TIMEOUT` / `CDP_UNAVAILABLE` / `BROWSER_KERNEL_MISSING` / `LOGIN_RISK_CONTROL` / `LOGIN_EXPIRED` / `LOGIN_CREDENTIAL_EXTRACTION_FAILED`），错误码总数 26 → 32，Agent 可经 schema 发现全部登录错误的恢复动作。
+
+### Changed
+- 补强 `boss config` 未知配置项错误路径的 stdout 单行 JSON 包络契约测试，确保 Agent 可稳定解析 `INVALID_PARAM`。
+- PR 模板补充无 `Co-authored-by` 尾注或 AI 署名行检查项，对齐贡献规范。
+- 51job/前程无忧占位适配器补齐候选者侧全量能力的稳定 `NOT_SUPPORTED` 包络，避免未启用真实适配前落入默认 `NotImplementedError`。
+- 补强 51job/前程无忧占位包络的 `capability` 明细契约，确保 Agent 可稳定区分具体未支持能力。
+- 双语 README 重构为导航型主页：命令参考与诊断排障下沉到 `docs/commands(.en).md` 与 `docs/troubleshooting(.en).md`，中英结构对齐；根目录演示资产归位 `demo/`，推广物料归位 `docs/marketing/`。
+- Agent Skill 安装路径统一为 `npx skills add PMJ520/boss-zhipin-mcp`：CLI 的 Agent Skill 迁至独立仓库 [boss-skill](https://github.com/PMJ520/boss-zhipin-mcp)（仓库本身即 Skill），与 CLI 发版节奏解耦；CLI 能力与错误码继续以 `boss schema` 自描述为真源。
+
+### Fixed
+- `boss doctor` 的 `patchright_chromium` 检查改为按 patchright 自带 `browsers.json` 声明的修订版精确校验，修复"缓存存在其他版本即报 ok 但 `boss login` 启动浏览器失败"的假绿灯。
+- `boss login` 浏览器内核缺失时不再误报 `CDP_UNAVAILABLE`：新增 `BROWSER_KERNEL_MISSING` 分类，`recovery_action` 修正为可执行的 `patchright install chromium`。
+- 隔离简历导出默认路径测试，避免每次全量测试向仓库根目录写入临时文件。
+
+### Removed（含 Breaking Change）
+- 根目录 `SKILL.md` 迁移至独立仓库 [boss-skill](https://github.com/PMJ520/boss-zhipin-mcp)；**此前经 `npx skills add PMJ520/boss-zhipin-mcp` 安装的用户，请改用 `npx skills add PMJ520/boss-zhipin-mcp` 获取更新**。CLI 命令行为、JSON 信封与既有错误码全部向后兼容。
+- `skills/boss-resume-downloader` 招聘者简历批量同步工作流退役下线（与默认低风险合规姿态存在张力）；历史版本可在本仓库 git 历史中找到。
+
+## [1.12.0] - 2026-06-09
+
+### Added
+- MCP server 新增 `stdio` / `sse` / `http` 三种传输模式，`boss-mcp --transport http --port 8765` 与 `boss-mcp --transport sse` 可直接启动，默认仍保持 `stdio`。
+- `mcp-server/README.md` 补齐 SSE / HTTP Streaming 启动示例、默认路径和自定义路径说明。
+- MCP 新增 `boss_export`：协议服务对齐 CLI `boss export`，Agent 可直接导出搜索结果为 CSV / JSON / HTML（默认脱敏 job_id/security_id/boss_name），工具计数 31 → 32。
+- 增加前程无忧 / 51job（`qiancheng`）平台占位适配器，统一返回 `NOT_SUPPORTED`，为后续多平台能力矩阵保留低风险扩展入口。
+
+### Changed
+- 招聘者写操作收口到同一条 chat-tab Vue/CDP 链路：`boss hr reply` 现在用真实 WebSocket 帧校验发送成功，`boss hr request-resume` 不再需要 `--job-id`，`boss hr resume --exchange` 支持 `phone|wechat`。
+- MCP 新增 `boss_hr_exchange`，并同步修正 `boss_hr_request_resume` 的输入契约为仅需 `friend_id`。
+- 测试依赖 `pytest` 最低版本提升到 `9.0.3`，并同步更新锁文件，修复 Dependabot 报告的临时目录处理漏洞告警。
+- ROADMAP / README / README.en 对齐当前主线事实：`#48` 已完成，智联候选者侧登录与读写链路已接通，招聘者侧仍保持显式拒绝。
+- ROADMAP Week 4 招聘者侧能力评估落槌为「暂不接入」（接入条件 0/4 满足，保留 `RecruiterPlatform` 骨架待社区信号重启；详见 `docs/research/platforms/zhaopin-recruiter-evaluation.md`）。
+- README 与设计文档同步前程无忧占位状态，并明确 RPA / 浏览器自动化风控边界。
+
+### Fixed
+- `boss hr chat --label-id` 兼容招聘端沟通列表接口直接返回数组的响应形态，避免成功响应被误处理为 `NETWORK_ERROR`。
+- `boss interviews` 占位实现现在经 hints 如实声明能力状态（`capability=stub` + `note`），避免 Agent 把空集合占位误读为「无真实面试邀请」。
+- 改善登录错误诊断，并补强登录合规与隐私清理契约。
+
+### Tests
+- 补强低风险合规、求职流程只读、智联客户端生命周期、招聘者平台生命周期、终端渲染、统计、简历命令、联系人查找、招聘端点和招聘端低风险阻断等回归契约。
+
+### Packaging
+- 显式排除本地虚拟环境、缓存和构建产物，避免本地 `.venv*` 目录污染 sdist。
+
+## [1.11.0] - 2026-04-23
+
+### Added
+- **招聘者模式**（`--role recruiter`）— 全套招聘者 CLI 命令组：
+  - `boss hr applications` — 查看/筛选候选人投递申请
+  - `boss hr resume <id>` — 查看/请求候选人简历
+  - `boss hr chat` — 与候选人沟通列表
+  - `boss hr jobs list/online/offline` — 职位发布管理
+  - `boss hr candidates` — 候选人池
+- `BossRecruiterClient` 双通道客户端（httpx 低风险 + 浏览器高风险），复用 `AuthManager`/`BrowserSession`/`RequestThrottle`
+- `RecruiterPlatform` ABC + `BossRecruiterPlatform` 适配器，遵循现有 Platform 抽象模式
+- `api/recruiter.yaml` 招聘者端点定义（11 个 wapi 端点，Phase 0 待确认）
+- `schema` 输出新增 `current_role`、`--role` 选项、`hr` 命令组、4 个招聘者错误码
+- `CacheStore` 新增 `recruiter_applications`/`recruiter_jobs` 表
+- 测试 998→1021（+23），覆盖客户端、平台适配器、命令、端点加载
+- **ZhilianClient 内部 HTTP 客户端骨架**（Issue #140 Week 2 起步）— 新增 `src/boss_agent_cli/api/zhilian_client.py`：
+  - 类结构 + `__init__(auth_manager, *, delay, cdp_url)` 签名完全对齐 `BossClient`
+  - `close()` / `__enter__` / `__exit__` 资源生命周期支持
+  - `atexit` 自动清理未显式关闭的实例
+  - 所有 P0 方法（search_jobs / job_detail / recommend_jobs / user_info）抛 `NotImplementedError` 附 Issue #140 链接
+- **`get_platform_instance` 支持按平台分发 client**（`_platform.py`）：
+  - zhipin → BossClient
+  - zhilian → ZhilianClient
+  - 新增 `_build_client(name, ...)` helper 封装分发逻辑
+- `tests/test_zhilian_client.py` 13 条契约测试覆盖类结构 / 上下文管理器 / stub 方法 / 平台路由分发
+
+### Changed
+- **`boss batch-greet` 迁移到 Platform**（Week 1c 第 3 个命令）— 从 `BossClient` 直用切换到 `get_platform_instance(ctx, auth)`，内部 `client.search_jobs` / `client.greet` 改为 `platform.search_jobs` / `platform.greet`。删除 `greet.py` 对 `BossClient` 的直接引用。
+- mypy 严格白名单扩到 72（新增 `api.zhilian_client`）
+- README、Agent Quickstart、Codex / Claude Code 接入文档统一到 recruiter workflow + MCP / skill 导向的对外表述
+- GitHub 仓库设置补齐：自动合并、update branch、security fixes、master 分支保护增强（加入 `test (3.13)` / `typecheck` / `GitGuardian`）
+
+## [1.10.1] - 2026-04-21
+
+### Added
+- **Week 1c 100% 完成**（PR #139）— 剩余 6 个命令迁移到 Platform 抽象：`search` / `export` / `chat_summary` / `history` / `status` / `watch`。`run_search_pipeline` 接受 `client: Any` 保持兼容，直接传 Platform 实例。
+- Platform ABC 新增 `job_history(page=1)` 方法（history 命令所需）。
+- **`docs/platform-abstraction.md`** — Platform 抽象设计与迁移 SOP 文档化 Week 1 全经验，包含 ABC 方法契约、迁移模板、测试 mock 位点规则、ZhilianPlatform 自证经验。
+
+### Changed
+- 至此 `commands/` 目录下除 `_platform.py`（桥接层）外**无任何命令直接引用 BossClient**。
+- ZhilianPlatform stub 的 `NotImplementedError` 消息从"详见 Issue #129"更新为"追踪进度见 Issue #140"（PR #141）。
+
+### Fixed
+- CHANGELOG 中 [1.10.0] 的"14 命令 + search 留待独立 PR"描述，实际在本版本完成全量 20 命令迁移。
+
+## [1.10.0] - 2026-04-21
+
+### 🎯 核心里程碑：Platform 抽象架构落地（Issue #129 Week 1 全量收口）
+
+从 v1.9.1 到 v1.10.0，本版本沿着 C → A → B 三阶段路线把 Platform 抽象从"只有骨架"推到"两个平台注册 + 14 个命令走抽象"的稳定状态，为 v2.0 多平台（智联真实现）打平底盘。
+
+#### Platform ABC 完整设计（PR #131 / #132 / #133 / #136）
+- `src/boss_agent_cli/platforms/` 新子包定义 Platform ABC + 注册表 + BossPlatform adapter
+- P0 只读（`search_jobs` / `job_detail` / `recommend_jobs` / `user_info`）+ P1 写操作（`greet` / `apply`）+ P2 沟通（`friend_list`）
+- ABC 扩展 P0+：`resume_baseinfo` / `resume_expect` / `deliver_list` / `job_card` / `interview_data` / `chat_history` / `friend_label` / `exchange_contact`
+- ABC 统一 `__init__(client: Any)` 签名 + `with` 上下文管理器（`__enter__` / `__exit__` / `close()`）
+- `Platform` / `BossPlatform` / `ZhilianPlatform` / `get_platform` / `list_platforms` 导出到 `from boss_agent_cli import ...` 公共 API 面
+
+#### CLI 与注册表（PR #132 / #134）
+- `--platform` 全局 CLI 选项（默认 `zhipin`），未知平台 exit code 2
+- `~/.boss-agent/config.json` 支持 `"platform": "zhipin"` 字段持久化
+- `boss schema` 输出 `current_platform` + `supported_platforms`
+- Zhilian stub 接入注册表，`boss --platform zhilian schema` 端到端可用
+
+#### 命令层迁移（PR #133 / #135 / #136 / #137，共 14 个命令）
+| 命令 | PR | 使用的 Platform 方法 |
+|------|-----|--------------------|
+| `greet` / `apply` | #133 | `greet` / `apply` |
+| `batch-greet` | #135 | `search_jobs` + `greet` |
+| `interviews` / `detail` / `show` / `me` / `recommend` | #136 | P0 + P0+ 方法 |
+| `chat` / `chatmsg` / `mark` / `exchange` / `pipeline` / `digest` | #137 | `friend_list` / `chat_history` / `friend_label` / `exchange_contact` / `interview_data` |
+
+唯一留待独立 PR 的是 `search`，因为通过 `run_search_pipeline(client, ...)` 间接耦合 BossClient 签名需单独重构。
+
+#### ZhilianPlatform 自证（PR #134）
+- `src/boss_agent_cli/platforms/zhilian.py` — 智联招聘 stub 实现
+- 包络适配按 [zhaopin.md](docs/research/platforms/zhaopin.md) §4 完整实现（`code==200` / `data` key / 401+403+429 映射）
+- P0/P1/P2 方法抛 `NotImplementedError("Week 2 待实现")`
+- 27 条契约测试覆盖元信息 / 包络适配 / stub 行为 / CLI 集成
+
+#### Research 闭环
+- Issue #90 关闭（拉勾 + 智联 + 猎聘 API 调研全部归档到 `docs/research/platforms/`）
+
+### Tests & Quality
+- 测试 927 → **998**（+71 新增：25 platform ABC + 27 zhilian + 10 CLI + 5 context manager + 4 contract）
+- mypy 严格模块 66 → **71**（新增 4 个 platforms 子模块 + `commands._platform`）
+- mypy `--strict` 0 错误 / 80 源文件全覆盖
+- 7 PR 连合（#131/#132/#133/#134/#135/#136/#137），全部 CI 7/7 绿
+
+### Breaking Changes
+**无**。命令行为、信封格式、错误码枚举、CLI 接口全部向后兼容。Platform 抽象为纯重构，新增能力均在基类默认 `NotImplementedError` 形式下兼容老代码。
+
+## [1.9.1] - 2026-04-20
+
+### Changed
+- **🎯 mypy 严格模式全量接入达成 100%**（#124）— 本轮收尾 4 个 patchright / aiohttp 外部依赖深水区（`api/browser_client` / `auth/browser` / `bridge/client` / `bridge/daemon`），白名单 61 → **66（业务代码 100%）**
+- ROADMAP v2.0「架构演进」分区 2/3 完成（mypy 严格化 ✅、类型 stubs 导出 ✅）
+- 所有业务模块强制 `disallow_untyped_defs + disallow_any_generics + warn_return_any`
+
+### 里程碑
+从 R1（#86）到 R14（#124），14 轮连续推进，严格模块 0 → 66。CI `typecheck` job 阻塞式，新代码零容忍。
+
+## [1.9.0] - 2026-04-20
+
+### Summary
+1.8.x 系列连发 19 个 patch 完成以下核心里程碑，按 SemVer 规范 bump 到 1.9.0 标记这个里程碑节点。
+
+### 🎯 核心里程碑（从 1.8.0 到 1.9.0）
+
+#### 严格类型体系（从 0 到 81%）
+- mypy 严格类型检查模块：3 → **61** 个（81% 覆盖率）
+- CLI 命令层 **32/32 = 100%**
+- api / auth / cache 核心基础层全部进入严格保护
+- `typecheck` CI 从 non-blocking 升级为阻塞式门禁
+- Python 嵌入 API：canonical `__all__` 导出 14 个核心符号 + 16 条契约测试 + `py.typed` marker
+
+#### 智能能力扩展
+- `boss ai interview-prep` — 基于 JD 生成模拟面试题
+- `boss ai chat-coach` — 基于聊天记录给出沟通技巧建议
+- AI Provider 扩至 **8 家**：OpenAI / DeepSeek / Moonshot / OpenRouter / Qwen / Zhipu / SiliconFlow / Custom
+- 支持 Claude 4.7 / GPT-5 / DeepSeek-V3 / Qwen3 / GLM-4.6 等最新模型
+
+#### 数据输出
+- `boss digest --format md` — 邮件/飞书可直接发送的 Markdown 日报
+- `boss stats --format html` — 自包含交互式漏斗报表
+
+#### Agent 集成
+- Cursor / Windsurf 专用接入示例（MCP 推荐 + 规则文件兜底）
+- `boss schema --format openai-tools / anthropic-tools` 直出 SDK 可用格式
+- `docs/integrations/ai-models.md` 推荐模型配置表
+
+#### 工程卫生
+- 测试覆盖率 80% → **85%**
+- 测试数 802 → **927**
+- `CONTRIBUTING.en.md` 英文贡献者指南
+- research Issue 模式建立：#90（多平台适配器）+ #96（Bridge gRPC）
+
+### 🗂️ ROADMAP 进度对齐
+- v1.8.x 数据可视化分区：**3/3 ✅**
+- v1.8.x 智能能力分区：**3/3 ✅**
+- v1.8.x Agent 集成分区：**2/3**（剩 MCP HTTP Streaming，Issue #48 外部认领）
+- v2.0 架构演进：类型 stubs 导出 ✅，mypy 严格化 81%（进行中），Bridge gRPC 调研中
+
+## [1.8.18] - 2026-04-20
+
+### Changed
+- **严格类型检查覆盖 api/client 核心请求客户端**（#119）— 37 error → 0，白名单 60 → 61
+- 用 `TYPE_CHECKING` 避免 BrowserSession / AuthManager 循环导入
+- `_request` / `_browser_request` 返回值用 `cast` 修 no-any-return
+- `__exit__` 精确 `TracebackType` 签名
+- 连锁修复 `commands/exchange.py` 类型传播问题
+
+### 里程碑
+- api/ 层覆盖达 6/7（剩 api/browser_client，patchright 外部依赖最重）
+- 严格模块累计 61 / 75（81%）
+
+## [1.8.17] - 2026-04-20
+
+### Changed
+- **严格类型检查白名单扩至 60 个模块**（#117）— 新增 `auth/manager` / `auth/qr_login` / `commands/chat_summary`
+- auth/ 层严格覆盖达到 4/5（剩 `auth/browser` 外部依赖）
+- 核心认证状态机（AuthManager）进入严格保护
+
+## [1.8.16] - 2026-04-20
+
+### Changed
+- **严格类型检查覆盖 cache/store 模块**（#115）— 白名单 56 → 57，SQLite 存储层首次严格化
+- `__enter__` / `__exit__` 补精确 `TracebackType` 类型签名
+- `get_search` 返回值用 `cast("str", ...)` 修复 `no-any-return`
+- 所有 SQL 参数/返回 dict 补泛型 `dict[str, Any]`
+
+### Progress
+- cache/ + api/ 两个基础层全部严格化完成
+- 剩余 6 个硬骨头（外部依赖 playwright / aiohttp）：api/client / api/browser_client / auth/manager / auth/browser / bridge/daemon / bridge/client
+
+## [1.8.15] - 2026-04-20
+
+### Changed
+- **严格类型检查白名单扩至 56 个模块**（#113）— 新增 `api/models` / `api/throttle` / `api/endpoints` / `api/endpoints_loader` / `commands/stats`
+- 所有 api/* 基础模块首次全部进入严格白名单
+- SQL 聚合查询结果（`_safe_count` / `_count_since`）用 typed 中间变量避免 `no-any-return`
+
+## [1.8.14] - 2026-04-20
+
+### Changed
+- **严格类型检查白名单扩至 51 个模块**（#111）— 新增 8 个非 CLI 模块：`ai/config` / `ai/service` / `ai/prompts` / `resume/templates` / `resume/export` / `auth/token_store` / `auth/cookie_extract` / `main`
+- `token_store.load()` / `ai/service.chat()` 使用 `cast()` 精确声明 JSON 返回类型
+- `main.cli` 重命名局部变量避免 `str → Path` 类型冲突
+- `ai/config.get_base_url` 显式 `str()` 包装解决 `warn_return_any`
+
+## [1.8.13] - 2026-04-20
+
+### Changed
+- **CLI 命令层严格类型覆盖首次达 100% (32/32)**（#109）— 新增 `ai_cmd` / `resume_cmd` 两个大模块，白名单 41 → 43
+- `cache/store.CacheStore.close` 补 `-> None` 类型注解（解锁 resume_cmd 对其的调用）
+- `ai_cmd._call_ai` 使用 cast 精确声明 JSON 解析结果类型
+- 22 个 AI + Resume 子命令签名升级为完整类型化
+
+### 里程碑
+- 从 R3 `handle_auth_errors` 装饰器解锁开始，6 轮推进（#99→#109）
+- 每轮都不堆积模块，而是修系统级障碍带一批模块严格化
+
+## [1.8.12] - 2026-04-20
+
+### Changed
+- **严格类型检查白名单扩至 41 个模块**（#107）— 新增 `schema` / `chat_export` / `config_cmd`
+- 本轮单日三连发（#103 → #105 → #107），严格类型模块从 24 → 41，**净增 17 个**
+
+## [1.8.11] - 2026-04-20
+
+### Changed
+- **严格类型检查白名单扩至 38 个模块**（#105）— 新增核心 CLI 命令 6 个：`search` / `greet` / `chat` / `detail` / `doctor` / `export`
+- CLI 命令层严格覆盖率从 66% (21/32) 提升至 **84% (27/32)**
+- `detail._detail_via_httpx` / `_detail_via_browser` 补全 BossClient / Path 类型
+- `doctor.add_check` 的 `hint` 参数支持 `str | None`
+
+## [1.8.10] - 2026-04-20
+
+### Changed
+- **严格类型检查白名单扩至 32 个模块**（#103）— 新增 8 个 CLI 命令：`me` / `show` / `mark` / `clean` / `shortlist` / `chat_snapshot` / `preset` / `watch`
+- CLI 命令层严格覆盖率从 40% (13/32) 提升至 **66% (21/32)**
+- `preset` / `watch` 的参数构造器给 10 个参数逐个精确标注 `str | None`
+- `chat_snapshot` 使用 `boss_agent_cli.output.Logger` 替代裸 `logger` 参数
+
+## [1.8.9] - 2026-04-20
+
+### Changed
+- **严格类型检查白名单扩至 24 个模块**（#101）— 本轮新增 CLI 命令层 7 个：`apply` / `chatmsg` / `digest` / `exchange` / `interviews` / `pipeline` / `status`
+- 所有 7 个命令签名升级为 `def cmd(ctx: click.Context, ...) -> None`
+- `pipeline._collect_pipeline_items` 返回类型精确标注为 `list[dict[str, Any]]`
+
+## [1.8.8] - 2026-04-20
+
+### Changed
+- **严格类型检查白名单扩至 17 个模块**（#99）— 首次覆盖 CLI 命令层：`commands/cities` / `commands/chat_utils` / `commands/history` / `commands/login` / `commands/logout` / `commands/recommend`
+- `display.handle_auth_errors` 装饰器补全类型注解，解锁下游 11+ 个命令的严格化路径
+- 所有目标命令的 `def cmd(ctx, ...)` 签名升级为 `def cmd(ctx: click.Context, ...) -> None`
+
+## [1.8.7] - 2026-04-20
+
+### Changed
+- **严格类型检查白名单扩至 11 个模块**（#97）— 新增 `chat_summary` / `search_filters` / `resume/models` / `resume/store`，所有这些模块现在强制 `disallow_untyped_defs` + `disallow_any_generics` + `warn_return_any`
+- 所有白名单模块的裸 `dict` / `list` 补上泛型参数
+- `search_filters._check_details_parallel` 修正 `welfare_conditions` 参数类型为 `list[tuple[str, list[str]]]`
+
+### Added
+- Issue #96「Bridge 协议 HTTP/WS → gRPC 升级调研」— 按多平台适配器（#90）的调研先行模式，为 v2.0 架构演进剩余一项锁定调研清单
+
+## [1.8.6] - 2026-04-20
+
+### Added
+- **包级公开接口**（#94）— `boss_agent_cli.__all__` 导出 14 个核心符号（AuthManager / BossClient / CacheStore / JobItem / JobDetail / AIService / ResumeData 等），下游项目可直接 `from boss_agent_cli import X` 使用，不再需要深路径 import
+- `tests/test_public_api.py` 16 条契约测试守护 public API（identity 一致性 / 异常继承 / SemVer 版本格式 / py.typed marker 存在）
+- `README.md` 新增「方式三：Python 直接嵌入」章节，给出 canonical 使用示例
+
+### Changed
+- `src/boss_agent_cli/__init__.py` 补完整 docstring 说明包的公开 API 契约
+
+## [1.8.5] - 2026-04-20
+
+### Added
+- `research` issue label + Issue #90「多平台适配器 API 调研：拉勾 / 智联 / 猎聘」— 对齐顶层设计：API 调研优先、实现 PR 必须基于调研报告
+- ROADMAP「生态扩展」条目补入调研 issue 引用（#91）
+
+### Changed
+- 严格类型检查白名单从 **3 个扩到 7 个**（#92）— 新增 `digest` / `match_score` / `pipeline_state` / `index_cache` 四个 100% 覆盖率纯函数模块
+- 启用的严格选项：`disallow_untyped_defs` + `disallow_any_generics` + `warn_return_any`
+- 所有白名单模块的裸 `dict` / `list` 均补上泛型参数
+
+## [1.8.4] - 2026-04-20
+
+### Changed
+- **类型检查门禁升级为阻塞式**（#88）— mypy 12 baseline errors 全部清零，CI `typecheck` job 去掉 `continue-on-error`，新代码必须零 mypy 错误才能合入 master
+
+### Fixed
+- `api/browser_client.py` × 8：patchright 类属性加 `Any` 类型注解
+- `auth/manager.py`：登录方法 `token` 变量显式声明为 `dict | None`
+- `bridge/daemon.py`：Popen `kwargs` 显式声明为 `dict[str, Any]`
+- `commands/chat_utils.py`：`RELATION_LABELS` key 类型放宽为 `object`
+- `resume/models.py`：for 循环变量 `item` 改名 `ji_item` 避免类型混淆
+
+## [1.8.3] - 2026-04-20
+
+### Added
+- 英文版贡献者指南 `CONTRIBUTING.en.md`（#84） — 对齐中文版全量章节，并明确说明 commit message 纯中文描述约定
+- 静态类型检查接入（#86）— `mypy` 依赖 + 宽松基线配置 + `typecheck` CI 非阻塞 job；`output` / `config` / `hooks` 三个纯工具模块启用严格模式（`disallow_untyped_defs`）
+- `docs/integrations/ai-models.md` 作为 ROADMAP v2.0 社区建设的英文贡献者入口被纳入索引
+
+### Changed
+- `CONTRIBUTING.md` 首行补 `CONTRIBUTING.en.md` 链接
+- `CONTRIBUTING` 双语版增加 mypy 本地跑法提示
+- `output.py` / `hooks.py` 补齐类型注解（`emit_success` / `emit_error` / `Logger.*` / `SyncHook.__init__` / `BailHook.__init__`）
+
+### 测试覆盖率二次冲刺（#85）
+- `commands/logout.py` 86% → 100%
+- `commands/show.py` 85% → ~98%
+- `commands/mark.py` 86% → ~95%
+- `commands/me.py` 88% → 100%
+- `match_score.py` 93% → 100%
+- `pipeline_state.py` 93% → 100%
+- 全量测试 **893 → 911**（+18）
+
+### Fixed
+- （无 bug 修复）
+
+## [1.8.2] - 2026-04-20
+
+### Added
+- AI Provider 扩展 4 家，覆盖主流国内外聚合入口：
+  - `openrouter` — Anthropic Claude 4.7 / OpenAI GPT-5 / Google Gemini 等全家桶聚合
+  - `qwen` — 通义千问 DashScope OpenAI 兼容入口
+  - `zhipu` — 智谱 GLM-4.6 开放平台
+  - `siliconflow` — 硅基流动聚合推理
+- 新建 `docs/integrations/ai-models.md` 推荐模型与入口表，给 Claude 4.7 / GPT-5 / DeepSeek-V3 / Qwen3 / GLM-4.6 等最新模型最短接入路径
+
+### Changed
+- `ai config` 命令 `--provider` / `--model` 帮助文案同步最新 provider 列表
+- `docs/agent-hosts.md` 索引补入 AI 模型入口文档链接
+- `README.md` AI 命令表下方加推荐模型引用
+
+### Fixed
+- （无 bug 修复）
+
+### 测试覆盖率冲刺（独立主题）
+- `commands/display.py` 30% → **100%**（+21 测试）
+- `commands/status.py` 73% → **95%**（+2 测试）
+- `commands/ai_cmd.py` 77% → **84%**（+30 测试，剩余是 ctx.exit 后的防御性死代码不做硬刷）
+- `tests/test_ai_config.py` 新增 4 条 provider base_url 断言
+- 整体测试 **835 → 893**（+58），覆盖率 **85% → 88%**
+
+## [1.8.1] - 2026-04-19
+
+### Added
+- `boss digest --format md [-o <path>]` — 每日摘要 Markdown 输出，可直接贴邮件/飞书发送；核心指标表 + 新匹配 / 待跟进 / 面试三段落，空数据写「暂无」占位
+- `docs/integrations/cursor.md` — Cursor Composer Agent 接入示例（MCP 推荐 + `.cursor/rules` 兜底）
+- `docs/integrations/windsurf.md` — Windsurf Cascade Agent 接入示例（MCP 推荐 + `.windsurfrules` 兜底）
+- `docs/agent-hosts.md` 宿主索引表补入 Cursor / Windsurf 两条
+- `.gitignore` 精准忽略本地专属的社区发帖草稿（`docs/blog/linuxdo-promo.md`）
+- 协议服务 `boss_digest` 工具新增 `format` / `output` 参数
+- `tests/test_digest_command.py` 新增 5 条 md 输出路径测试、`tests/test_mcp_server.py` 新增 2 条 `_build_args` 测试（828 → 835，+7）
+
+### Changed
+- ROADMAP v1.8.x「数据可视化」和「Agent 集成」分区各勾选一项完成
+- `digest` 命令描述同步更新说明支持 JSON / Markdown 两种输出
+- `tests/test_agent_host_examples.py` meta 测试覆盖新增两份集成示例
+
+### Fixed
+- （无 bug 修复）
+
+## [1.8.0] - 2026-04-19
+
+### Added
+- `boss ai interview-prep <jd_text>` — 基于目标职位生成模拟面试题与准备建议，支持 `--resume` 参考简历、`--count` 控制题量；返回分类（技术/行为/情景）、参考回答框架、考察点、难度、高优先级准备项
+- `boss ai chat-coach <chat_text>` — 基于聊天记录诊断沟通状态并给出下一步建议，支持 `--resume`、`--style` 偏好；输出阶段判断、招聘者意图、优劣势、可直发消息模板、需避免的雷区
+- 协议服务新增 `boss_ai_interview_prep` / `boss_ai_chat_coach` 两个工具（41 → 43）
+- Prompt 模板新增 `INTERVIEW_PREP_PROMPT` / `CHAT_COACH_PROMPT`
+
+### Changed
+- ROADMAP v1.8.x 智能能力分区两项勾选完成
+- README / capability-matrix / SKILL 同步新增两条 AI 能力
+- schema 中 `ai` 命令子命令列表由 6 → 8
+
+### Fixed
+- （无 bug 修复）
+
+## [1.7.2] - 2026-04-19
+
+### Added
+- `docs/integrations/python-sdk.md` — Python SDK 直调集成样例（OpenAI + Anthropic 两套 ~150 行可运行代码），Agent 宿主索引表同步补入口
+- README 中英文版均链接认可 LINUX DO 社区
+
+### Changed
+- 测试覆盖率大幅提升：总体 **80% → 84%**（+4 点）
+  - `api/client.py` 63% → **97%**（+37 测试）
+  - `commands/greet.py` 65% → **97%**（+8 测试）
+  - `commands/export.py` 47% → **98%**（+13 测试）
+  - `auth/manager.py` 74% → **96%**（+14 测试）
+  - `auth/token_store.py` 81% → **100%**（+14 测试）
+  - `commands/login.py` 83% → **100%**（+6 测试）
+- 总测试数 **710 → 802**（+92）
+
+### Fixed
+- 移除误跟踪的 `.coverage` artifact 并扩展 `.gitignore` 忽略覆盖率文件
+- Dependabot 批量升级 5 个 GitHub Actions 版本（`checkout`/`upload-pages-artifact`/`configure-pages`/`deploy-pages`/`gh-release`）
+
+## [1.7.1] - 2026-04-17
+
+### Added
+- `boss schema --format openai-tools` 和 `--format anthropic-tools` — 一键导出 OpenAI Functions / Claude Tool Use 兼容的 JSON Schema，免手动转换即可喂给 SDK
+- `boss stats --format html -o <path>` 输出自包含交互式漏斗报表（纯 CSS + SVG，无外部 CDN）
+- 协议服务文档补齐传输层章节（stdio 当前支持 / SSE 规划中）和贡献指引
+- Issue / PR 模板全面升级：bug_report 强制 doctor 输出和版本号，feature_request 新增贡献意愿字段，新增 documentation 专用模板，PR 模板新增 Closes 关联和 Breaking Change 声明
+- 英文版说明补齐 Troubleshooting 章节（诊断清单 / 登录 / 浏览器 / 搜索 / 错误码 / 术语表），对齐中文版
+- Codecov 覆盖率追踪接入，基线 80%，每次 PR 自动上报
+- 开发容器（`.devcontainer/devcontainer.json`）支持 GitHub Codespaces 一键启动
+- `ROADMAP.md` + 4 个 Issue（含 2 个 good-first-issue）招募外部贡献者
+- 本地提交质量门禁 `.pre-commit-config.yaml`（ruff + 通用 hooks）
+
+### Changed
+- CI 支持 `workflow_dispatch` 手动触发
+- 协议服务 `awesome-mcp-servers` 投稿材料和多语言投稿模板整理
+
+### Fixed
+- 清理 `tests/test_qr_login.py` 未使用 import，修复 ruff lint 失败
+
+## [1.7.0] - 2026-04-17
+
+### Added
+- 新增 `boss ai reply` 命令 — 基于招聘者消息生成 2-3 条回复草稿，支持简历参考和语气偏好
+- 新增 `boss stats` 命令 — 投递转化漏斗统计，只读聚合打招呼/投递/候选池/监控数据
+- 协议服务扩展：新增 18 个工具覆盖简历管理、智能能力、状态管理增删（23→41）
+- 元测试：main.py 注册命令与 SCHEMA_DATA 对齐的防漂移校验
+- 本地提交质量门禁：新增 `.pre-commit-config.yaml`（ruff check + 通用 hooks）
+- 新增英文版 README（`README.en.md`），README 首屏加入语言切换
+- 能力矩阵文档补齐简历管理、智能能力、数据洞察三大分区
+- README 加入 CHANGELOG 导航入口
+
+### Changed
+- 能力矩阵命令总数对齐到当前状态
+
+### Fixed
+- 清理 `tests/test_qr_login.py` 未使用 import，修复 ruff lint 失败
+
+## [1.6.0] - 2026-04-14
+
+### Added
+- 新增 `resume` 命令组 — 本地简历管理，支持初始化、列表、查看、编辑、删除、导出、导入、克隆、版本比对
+- 新增 `ai` 命令组 — 智能简历优化，支持配置、JD 分析、润色、优化、建议五个子命令，覆盖 OpenAI/Claude/Gemini/通义千问/DeepSeek 多模型
+- 简历数据模型、本地存储、模板渲染、多格式导出（HTML/Markdown/PDF/DOCX）
+- AI 服务模块：多模型配置、密钥加密存储、提示词模板、对话补全
+- 模型上下文协议服务从十一个工具扩展至二十三个，覆盖全部命令
+
+### Changed
+- 协议服务文档按功能分类并补齐全部工具说明
+- 能力矩阵补齐配置管理和缓存清理命令
+
+## [1.5.0] - 2026-04-14
+
+### Added
+- 新增 `clean` 命令 — 清理过期缓存和临时文件，支持预览和全量模式
+- 模型上下文协议服务新增二十九个测试覆盖工具定义和参数构建
+
+### Changed
+- 收窄八处网络和解析模块的异常捕获为具体类型
+- 统一调试协议默认地址为单一常量引用
+
+## [1.4.0] - 2026-04-14
+
+### Added
+- 新增 `config` 命令组 — 查看、设置、重置配置项，支持类型自动推断
+- 新增类型标记文件，下游项目可获得类型检查支持
+- 新增版本查询选项，终端输入即可查看当前版本
+- 缓存模块新增保存搜索、增量监控、投递记录、候选池四表扩展测试
+- 浏览器桥接模块新增协议结构和客户端重试逻辑测试
+- 测试数量从三百六十八增至四百二十七
+
+### Changed
+- 安装指引统一覆盖三种安装方式
+- 能力矩阵文档按功能分类并补齐全部命令
+- 清理仓库内部开发计划文档
+
+## [1.3.0] - 2026-04-13
+
+### Added
+- 新增 `watch` 命令组 — 保存搜索条件并执行增量监控，自动标出新职位
+- 新增 `pipeline` 命令 — 汇总沟通和面试数据，构建求职流水线全景视图
+- 新增 `follow-up` 命令 — 筛选超时未推进的联系人，生成跟进提醒
+- 新增 `apply` 命令 — 发起投递/立即沟通动作，幂等设计防止重复投递
+- 新增 `shortlist` 命令组 — 管理职位候选池，支持添加/列表/移除
+- 新增 `chat-summary` 命令 — 对沟通消息生成结构化摘要
+- 新增 `preset` 命令组 — 管理可复用搜索预设，保存常用参数组合一键复用
+- 新增 `digest` 命令 — 每日摘要，综合流水线、跟进、统计信息
+- 搜索结果新增匹配分和匹配原因输出
+- 快速入门文档和冒烟测试框架
+- 多宿主集成示例文档（Claude Code / Codex / Shell Agent）
+- 接口合约和错误码一致性测试
+- 高风险链路测试覆盖补齐
+
+### Changed
+- 开源仓库元信息优化，补充英文摘要和变更记录
+
+### Fixed
+- 检测风控状态码并输出明确错误标识（此前静默失败）
+- 调试协议模式复用用户上下文，规避自动化检测
+- 扩展优先复用已有招聘页而非空白自动化页
+- 职位详情快速通道失败时自动降级到浏览器通道（此前误报"职位不存在"）
+- 搜索分页边界条件修正
+
+## [1.2.0] - 2026-04-09
+
+### Added
+- CI 新增 ruff lint 质量门禁步骤
+- CI 矩阵新增 Python 3.13 支持
+- 新增 bridge/display/endpoints_loader/index_cache 四模块测试（123→182 用例）
+- SKILL.md 命令速查表补全至 19 个命令
+
+### Changed
+- chat.py 拆分为 chat_export/chat_snapshot/chat_utils 三子模块（655→227 行）
+- 浏览器超时从裸数字提取为命名常量
+- search_filters 异常捕获从 Exception 收窄为具体类型
+- client.py 根据运行平台动态设置请求头
+- daemon.py 文件句柄改为 with ���句防泄漏
+- 安装命令改为从 GitHub 源码安装
+
+### Fixed
+- CLAUDE.md 缩进规范、模块索引、技术栈、架构图与代码对齐
+- README 配置文档补全 cdp_url/export_dir 字段
+- .gitignore 排除 .trellis/.agents 目录
+
+## [1.1.0] - 2026-04-03
+
+### Added
+- 新增 `boss me` 命令 — 获取当前登录用户的基本信息、简历、求职期望、投递记录
+- 跨平台 Agent Skill 体系 — 支持 Codex / Claude Code / Gemini CLI / OpenCode / OpenClaw
+- `.agents/skills/` symlink 供 Codex / OpenCode 发现 skill
+- pyproject.toml 补全 authors、keywords、classifiers、urls 元数据
+
+### Fixed
+- 修复 `boss me` 命令 AuthManager 路径拼接和 emit_error 参数问题
+- 消息模板标准化 — hints 补全 + 参数引用修正 + recovery_action 统一
+
+### Changed
+- SKILL.md 重构为 AgentSkills 标准格式
+- skill 目录从 `skills/SKILL.md` 迁移到 `skills/boss-agent-cli/SKILL.md`
+
+## [0.1.0] - 2026-03-20
+
+### Added
+- 核心 CLI 框架（Click）+ JSON 信封输出协议
+- `boss login` — patchright 反检测浏览器扫码登录 + 本地浏览器 Cookie 自动提取
+- `boss status` — 检查登录态
+- `boss search` — 职位搜索（支持城市 / 薪资 / 经验 / 学历 / 规模筛选）
+- `boss search --welfare` — 福利精准筛选（双休、五险一金等，逗号分隔 AND 逻辑，自动翻页）
+- `boss recommend` — 基于简历的个性化职位推荐
+- `boss detail` — 职位完整详情（描述、地址、招聘者信息）
+- `boss greet` — 向招聘者打招呼
+- `boss batch-greet` — 批量打招呼（上限 10，支持 dry-run 预览）
+- `boss export` — 导出搜索结果为 CSV / JSON
+- `boss cities` — 列出 40 个支持城市
+- `boss schema` — 工具能力自描述 JSON（Agent 调用入口）
+- Token 加密存储（Fernet + PBKDF2 机器绑定密钥）
+- SQLite WAL 缓存（搜索历史 100 条上限 + 已打招呼记录）
+- 高斯分布请求延迟 + 指数退避 403 重试
+- GitHub Actions CI（多 OS + 多 Python 版本）

@@ -1,0 +1,82 @@
+# 招聘 SOP Agent Skill
+
+本目录随仓库分发 4 个 Agent Skill，把 BOSS 直聘招聘者侧的实战流程固化成可复用的 SOP。
+`skills/<名称>/SKILL.md` 是唯一真源，各 AI 宿主的副本由 `scripts/install_skills.py` 分发。
+
+## 四个 Skill
+
+| Skill | 层次 | 职责 | 含触达动作 |
+|---|---|---|:--:|
+| [`boss-agent-cli-ops`](boss-agent-cli-ops/SKILL.md) | 环境层 | 安装、登录、CDP、安全红线，以及三条 SOP 共享的通用约定 | — |
+| [`boss-candidate-screening`](boss-candidate-screening/SKILL.md) | SOP ① | 关键词搜索 → 评估打分 → UI 免费收藏 → 报告 | ❌ 零触达零付费 |
+| [`boss-recommend-greet`](boss-recommend-greet/SKILL.md) | SOP ② | 推荐流滚动抓取 → 卡片评估 → 达阈值打招呼 | ✅ 需授权 |
+| [`boss-resume-intake`](boss-resume-intake/SKILL.md) | SOP ③ | 会话巡检 → 索要简历 → 同意 → 下载 PDF → 评估 → 答复 | ✅ 需授权 |
+
+三条业务 SOP 都以 `boss-agent-cli-ops` 为前置：前置体检、硬过滤口径、防风控节奏、
+防重复铁律、付费边界、数据留存这些共享约定只写在 ops 里，SOP 只写各自的差异。
+
+**触发语**：
+
+| SOP | 说给 AI 的话 |
+|---|---|
+| ① 搜索 + 收藏 | 「按招聘工作流搜 N 个人，收藏并出报告」 |
+| ② 推荐流 + 打招呼 | 「看下推荐牛人，85 分以上的打招呼」 |
+| ③ 简历巡检 | 「巡检简历 / 收简历并评估」 |
+
+## 安装
+
+```bash
+python scripts/install_skills.py --list      # 先看本机探测到哪些宿主
+python scripts/install_skills.py             # 部署到探测到的全部宿主
+```
+
+支持的宿主与安装位置：
+
+| 宿主 | 位置 | 说明 |
+|---|---|---|
+| Claude Code | `~/.claude/skills/`，或 `--project <目录>` 装到 `.claude/skills/` | 原样复制 SKILL.md |
+| 千问办公 | `~/.qwenworkcn/skills/` | 原样复制；也可压成 `.skill`（zip 改后缀）在对话里保存 |
+| Codex / OpenCode | `~/.agents/skills/` | 原样复制 |
+| Cursor | `--project <目录>` → `.cursor/rules/*.mdc` | Cursor 不读 SKILL.md，脚本会转成 `.mdc` 规则 |
+
+常用参数：`--host <key>` 只装单个宿主、`--all` 连未探测到的也建目录、`--dry-run` 只打印路径。
+
+其他宿主：直接把 `SKILL.md` 的内容放进该工具的规则 / 技能目录即可，流程本身与平台无关。
+
+## 平台支持
+
+| 项目 | Windows | macOS | Linux |
+|---|:--:|:--:|:--:|
+| `boss` CLI 本体 | ✅ | ✅ | ✅ |
+| `scripts/launch_boss_browser.py` | ✅ | ✅ | ✅ |
+| `scripts/install_skills.py` | ✅ | ✅ | ✅ |
+| SOP 中的浏览器自动化（patchright + CDP） | ✅ | ✅ | ✅ |
+
+路径一律用 `~/.boss-agent/`（Windows PowerShell 下等价写法 `$env:USERPROFILE\.boss-agent\`）。
+uv 工具目录不写死，用 `uv tool dir` 的输出定位。
+
+**实测覆盖度说明**：`docs/field-notes-2026-09.md` 的 10 项记录来自 Windows 10 +
+Python 3.14 的实机验证。macOS / Linux 上 CLI 与脚本逻辑相同，但招聘者链路的
+UI 选择器与风控行为未做等量实测，首次在非 Windows 环境跑 SOP 时请留意断言失败并回报。
+
+## 前提条件
+
+1. 已安装 `boss` CLI 并装好浏览器内核（见 `boss-agent-cli-ops` 的一站式安装流程）。
+2. 调试浏览器已启动且 CDP 就绪：`curl http://127.0.0.1:9222/json/version`。
+3. 已登录 BOSS 且切换到**招聘者身份**：`boss --role recruiter hr jobs list` 能列出职位。
+
+## 使用边界
+
+- 默认只读。发消息、同意附件、上下架职位、改配置等写动作逐次获得用户明确授权。
+- **不得设置歧视性筛选条件**：性别、年龄、民族、婚育状况等不作为默认过滤项；
+  《妇女权益保障法》《网络招聘服务管理规定》与平台规则均禁止歧视性招聘限制。
+- 绝不触碰付费入口（搜索页「联系Ta」的畅聊卡收银台），绝不绕验证码或风控。
+- 出现验证页（`verify.html` / URL 带 `_security_check`）立即停手转人工。
+- 候选人简历等个人信息只按当前招聘任务的最小必要收集，任务结束后向用户汇报留存位置，
+  可用 `boss clean --privacy` 清理。
+
+## 相关文档
+
+- [docs/sop-guide.md](../docs/sop-guide.md) —— SOP 总说明与三条流程对比
+- [docs/field-notes-2026-09.md](../docs/field-notes-2026-09.md) —— 实测坑位与修复记录
+- [docs/troubleshooting.md](../docs/troubleshooting.md) —— CLI 通用排障
