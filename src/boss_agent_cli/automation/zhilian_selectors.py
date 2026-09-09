@@ -4,21 +4,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+# 从基类再导出：历史调用方（zhilian_browser、测试）一直从本模块 import 这两个名字，
+# 保持入口不变，只是定义搬到了 selectors_base 供 BOSS 侧共用。
+from boss_agent_cli.automation.selectors_base import SelectorGroup, SelectorHealthReport
 
-@dataclass(frozen=True, slots=True)
-class SelectorGroup:
-	name: str
-	selectors: tuple[str, ...]
-
-
-@dataclass(frozen=True, slots=True)
-class SelectorHealthReport:
-	ok: bool
-	reason: str
-	missing: tuple[str, ...] = ()
-	url: str = ""
-	title: str = ""
-	screenshot_path: str = ""
+__all__ = ["SelectorGroup", "SelectorHealthReport", "ZhilianRecruiterSelectors"]
 
 
 @dataclass(frozen=True, slots=True)

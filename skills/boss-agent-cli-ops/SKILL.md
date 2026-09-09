@@ -95,8 +95,37 @@ CDP 存活（`curl http://127.0.0.1:9222/json/version`，不通则跑启动脚�
 - API 卡片 / 简历：`gender` 字段，`0` = 女，`1` = 男
 - 推荐流 UI：卡片头像 `<use xlink:href="#icon-icon-woman|man">`，**不凭姓名猜测**
 
+### UI 自动化一律走 `boss_browser`，不要手写 patchright
+
+三条 SOP 的浏览器动作**必须**通过 `boss_agent_cli.automation.boss_browser`：
+
+```python
+from boss_agent_cli.automation.boss_browser import (
+    SURFACE_CHAT, SURFACE_RECOMMEND, SURFACE_SEARCH, attach_recruiter_surface,
+)
+
+session = attach_recruiter_surface(cdp_url="http://127.0.0.1:9222", surface=SURFACE_RECOMMEND)
+```
+
+它固化了三条「写错就掉线」的规则，自己写 patchright 极易漏掉：
+
+1. **只复用，不导航。** 取用户已登录 context 里已打开的页签。
+   `new_context()` 不共享 Cookie（在里面开招聘页 = 未登录会话）；`page.goto()`
+   是整页冷启动，会触发完整鉴权握手 —— **实测：手动点侧边栏正常，自动导航必掉线**。
+   页面没开时抛 `BossUiSurfaceUnavailable`，**请用户手动点开目标页**，
+   不要传 `allow_open=True`（那只给无人值守的定时任务用，且仍在同一 context 内开页签）。
+2. **动作前后检风控与掉线**：`session.guard()` 命中即抛
+   `BossRiskPageDetected` / `BossSessionLoggedOut`，必须停手转人工。
+3. **滚动走节流、距离随机、有上限**：`collect_recommend_cards(max_cards=N)`。
+   匀速定距滚动是采集特征；一次拉全量推荐池是采集行为而非浏览行为。
+
+选择器全部外置在 `automation/boss_selectors.py`。页面改版 → 改那里的
+`SelectorGroup`（每组支持多个备选），**不要在 SOP 或临时代码里另写一套**。
+开工前 `session.health_report()` 会把「结构变了」提前暴露成红灯。
+
 ### 防风控节奏
 每轮写操作 ≤ 3 次、动作间隔 ≥ 5 秒（推荐流打招呼 ≥ 8 秒，单轮 ≤ 5 个）。
+抓取同样要有上限，不要为了"抓全"而翻完整个列表。
 过程中出现验证页或异常，立即停止剩余操作转人工。
 
 ### 防重复铁律
@@ -120,12 +149,12 @@ SOP 中出现的辅助能力按「能力」描述，各宿主按下表取用；*
 |---|---|---|---|
 | 从 PDF 提取文本 | `pdf` skill | `extract_content.py` | `pdftotext`（poppler）或 `python -m pypdf` |
 | 生成 PDF 报告 | `pdf` skill | `generate_mdx_pdf.py` | `pandoc`；都不可用时只交付 Markdown |
-| 浏览器自动化 | 直接调 patchright（见下） | 同左 | 同左 |
+| 浏览器自动化 | `boss_browser`（见上，勿手写 patchright） | 同左 | 同左 |
 | 交付文件给用户 | 写入工作目录并告知路径 | 同左 | 同左 |
 
-patchright 连接调试浏览器时，解释器用 CLI 所在环境：
+运行 `boss_browser` 的解释器用 CLI 所在环境：
 `$(uv tool dir)/boss-agent-cli/bin/python`（Windows 为 `\Scripts\python.exe`），
-连接方式 `connect_over_cdp("http://127.0.0.1:9222")`。
+CDP 连接由 `attach_recruiter_surface` 内部完成。
 
 ## 快速排障索引（详见 docs/field-notes-2026-09.md）
 

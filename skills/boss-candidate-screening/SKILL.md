@@ -60,13 +60,26 @@ boss --json --cdp-url http://127.0.0.1:9222 --role recruiter hr candidates "<KEY
 
 ### 5. 收藏（UI 免费通道）
 
-- patchright `connect_over_cdp("http://127.0.0.1:9222")`（解释器路径见 ops「宿主能力对照」）。
-- 页面 `/web/chat/search`，列表在 iframe `/web/frame/search/`。
+**浏览器必须已停在搜索牛人页**，自动化不做页面导航（冷启动会触发鉴权握手，实测可能掉线）。
+
+```python
+from boss_agent_cli.automation.boss_browser import SURFACE_SEARCH, attach_recruiter_surface
+
+session = attach_recruiter_surface(cdp_url="http://127.0.0.1:9222", surface=SURFACE_SEARCH)
+report = session.health_report()
+if not report.ok:
+    raise SystemExit(report.reason)   # 风控 / 掉线 / 页面结构变化，停手
+```
+
+页面没开会抛 `BossUiSurfaceUnavailable` —— 提示用户手动点开搜索牛人页，不要绕过。
+选择器取自 `session.selectors`（`search_card` / `favorite_button`），不要另写一套。
+
 - **定位铁律**：UI 列表非确定性、同姓氏会重复 —— 用「姓氏 + 年龄 + 学历 + 1 个独有特征词」
   四重校验；搜索框输入独有特征词组合再匹配；命中失败换备用关键词（公司名 / 项目名 /
   技能短语）重试，仍失败则用替补。
-- 操作：点卡片 `.search-geek-avatar img, .name` → 抽屉 → `.like-icon-and-text` →
-  断言「收藏 → 已收藏」+ toast「收藏成功」。误收藏立即用同一按钮撤销。
+- 操作：点卡片 → 抽屉 → 点收藏 → 断言「收藏 → 已收藏」+ toast「收藏成功」。
+  误收藏立即用同一按钮撤销。
+- **每人操作前调 `session.guard()`**：风控或掉线立刻终止本轮，绝不重试。
 - 每人操作后按 `Escape` 关抽屉（残留的 c-resume iframe 会挡住搜索框）；每人间隔 ≥ 5 秒。
 - **绝不点「联系Ta」**（付费畅聊卡收银台）。
 
@@ -92,5 +105,5 @@ Markdown 并说明原因。产物写入工作目录后把路径告知用户。
 
 ## 验证
 
-① 体检四连通过；② 目标职位已与用户确认；③ N 份 resume JSON 均 `ok:true`；
-④ 收藏断言 N/N；⑤ 收藏页 N 位可见；⑥ 报告已交付并告知路径；⑦ 零消息、零付费。
+① 体检四连通过；② `health_report().ok` 为真；③ 目标职位已与用户确认；④ N 份 resume JSON 均 `ok:true`；
+⑤ 收藏断言 N/N；⑥ 收藏页 N 位可见；⑦ 报告已交付并告知路径；⑧ 零消息、零付费。

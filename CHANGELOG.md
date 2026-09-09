@@ -5,6 +5,24 @@
 ## [Unreleased]
 
 ### Added
+- **BOSS 招聘者 UI 自动化代码层**（`automation/boss_browser.py` + `boss_selectors.py`）。
+  此前 BOSS 侧的 UI 动作（收藏 / 打招呼 / 同意附件）完全没有代码支撑，由 AI 每轮现写
+  patchright、只有 SOP 散文约束——而这恰恰是风险最高的通道；项目原有的节流与 context
+  复用只作用在低风险的 API 通道上（智联侧早已有 `zhilian_browser` + 外置选择器，BOSS
+  侧一直缺失）。新模块固化三条「写错就掉线」的规则：
+  **① 只复用不导航** —— 取用户已登录 `contexts[0]` 里已打开的页签；`new_context()`
+  不共享 Cookie（等于未登录会话），`page.goto()` 是整页冷启动会触发完整鉴权握手
+  （实测：手动点侧边栏正常，自动导航掉线）。页签没开则抛 `BossUiSurfaceUnavailable`
+  提示用户手动打开，仅无人值守的定时任务可用 `allow_open=True`（仍在同一 context 内开）。
+  **② 动作前后检风控与掉线** —— `guard()` 命中即抛 `BossRiskPageDetected` /
+  `BossSessionLoggedOut`，不给调用方继续跑的机会。
+  **③ 滚动走节流、距离随机、有上限** —— `collect_recommend_cards(max_cards=N)` 复用
+  `RequestThrottle`（UI 档 3-8 秒）；匀速定距滚动是自动化特征，一次拉全量推荐池
+  （实测约 195 张）是采集行为而非浏览行为。
+  选择器全部外置，页面改版只改一个文件，`health_report()` 把「结构变了」从「跑到一半
+  点不动」提前成开工前红灯。
+- `automation/selectors_base.py`：`SelectorGroup` / `SelectorHealthReport` 抽出供两个
+  平台共用（`zhilian_selectors` 原样再导出，调用方入口不变）。
 - **招聘 SOP Skill 随仓库分发**：`skills/` 下 4 个 Agent Skill（`boss-agent-cli-ops`
   环境层 + 三条业务 SOP），覆盖「找人 → 筛选 → 触达 → 收简历 → 答复」全漏斗。
   安装、宿主适配与平台支持见 `skills/README.md`，总说明见 `docs/sop-guide.md`。
@@ -16,6 +34,11 @@
   端口占用检测从 `Get-NetTCPConnection` 改为 `socket.connect_ex`。
 
 ### Changed
+- **三条 SOP 的浏览器动作改为调用代码层，SOP 只留决策。** 滚动循环、frame 选择、
+  选择器字面量、去重逻辑从散文里删除，改为 `attach_recruiter_surface()` /
+  `health_report()` / `collect_recommend_cards()` / `guard()`；SOP 保留阈值、授权、
+  硬条件、停手条件与验收标准。推荐流新增 `MAX_CARDS`（默认 60）与 `MAX_GREET`（默认 5）
+  两个上限参数——此前只有打招呼有上限，抓取阶段完全没有。
 - **SOP 不再内置歧视性默认过滤条件。** 此前 `boss-recommend-greet` 把「仅限女性」写成
   默认值、并把「性别过滤后无男性触达」列为验收项，与同文件「硬过滤由任务指定」的说明
   自相矛盾，也与《妇女权益保障法》《网络招聘服务管理规定》及平台规则冲突。现在性别、

@@ -1,77 +1,99 @@
 ---
 name: boss-recommend-greet
-description: BOSS 直聘「推荐牛人」信息流的筛选 + 触达工作流：滚动抓取推荐卡片 → 硬条件过滤 → 卡片评估 → 达阈值直接点「打招呼」（VIP 免费额度）→ 核验会话。当用户说"看下推荐牛人 / 从推荐流找人 / 推荐流筛选并打招呼 / 达到 85 分的直接打招呼"时应用。含触达动作，执行前须用户授权。
+description: BOSS 直聘「推荐牛人」信息流的筛选 + 触达工作流：抓取推荐卡片 → 硬条件过滤 → 卡片评估 → 达阈值点「打招呼」（VIP 免费额度）→ 核验会话。当用户说"看下推荐牛人 / 从推荐流找人 / 推荐流筛选并打招呼 / 达到 85 分的直接打招呼"时应用。含触达动作，执行前须用户授权。
 ---
 
 # BOSS 推荐牛人流工作流（推荐 → 评估 → 打招呼）
 
 **版本 1.0.0**
 
-执行前必须先加载并遵守 `boss-agent-cli-ops`（环境、安全红线、通用约定、宿主能力对照）。
-本 SOP 只写与其他流程的差异部分。
+执行前必须先加载并遵守 `boss-agent-cli-ops`（环境、安全红线、通用约定）。
 
-> **本流程含触达动作。** 开始前需用户明确授权本轮打招呼，并确认三件事：
-> 分数阈值、本轮上限人数、硬过滤条件。未获授权只做评估、不点任何按钮。
+> **本流程含触达动作。** 开始前需用户明确授权本轮打招呼，并确认四件事：
+> 分数阈值、本轮打招呼上限、抓取上限、硬过滤条件。未获授权只做评估、不点任何按钮。
+
+> **浏览器必须已停在推荐牛人页。** 自动化**不做页面导航** —— 整页冷启动会触发一次
+> 完整鉴权握手，实测会导致掉线（手动点侧边栏正常，自动导航必掉）。页面没开就
+> 请用户手动点开，不要自己跳转。
 
 ## 参数
 
-- `THRESHOLD`：打招呼分数线，默认 **85**。
-- `MAX_PER_ROUND`：单轮打招呼上限，默认 5（防风控硬上限，见 ops「防风控节奏」）。
-- 硬过滤条件：由任务指定，跟当前 JD 走。口径与性别相关限制见 ops「硬过滤条件口径」
-  与「安全红线」第 5 条 —— 性别**不作为默认过滤项**。
-- `JOB`：推荐流按当前默认职位出人（iframe URL 自带 jobid），无需传参；
-  执行前用 `hr jobs list` 复述当前职位与用户确认，避免对错职位打招呼。
-- 打招呼内容：平台默认招呼语（点按钮即发送，无自定义输入框）。
+- `THRESHOLD`：打招呼分数线，默认 **85**
+- `MAX_GREET`：单轮打招呼上限，默认 **5**
+- `MAX_CARDS`：抓取卡片上限，默认 **60**。挑几个人不需要翻完整个推荐池 ——
+  一次拉全量是采集行为，不是浏览行为，也是最容易触发风控的动作
+- 硬过滤条件：由任务指定，跟当前 JD 走（口径见 ops）。**性别不作为默认过滤项**
+- `JOB`：推荐流按当前默认职位出人；开工前用 `hr jobs list` 复述当前职位与用户确认，
+  避免对错职位打招呼
+- 打招呼内容：平台默认招呼语（点按钮即发送，无自定义输入框）
 
 ## 步骤
 
 ### 1. 前置体检
 
-执行 ops 的**前置体检四连**。
+执行 ops 的**前置体检四连**，然后挂载 UI 会话并做选择器体检：
+
+```python
+from boss_agent_cli.automation.boss_browser import (
+    SURFACE_RECOMMEND, attach_recruiter_surface,
+    BossRiskPageDetected, BossSessionLoggedOut, BossUiSurfaceUnavailable,
+)
+
+session = attach_recruiter_surface(cdp_url="http://127.0.0.1:9222", surface=SURFACE_RECOMMEND)
+report = session.health_report()
+if not report.ok:
+    # 风控页 / 掉线 / 页面结构变化 —— 停手，把 report.reason 报给用户
+    raise SystemExit(report.reason)
+```
+
+`attach_recruiter_surface` 复用用户已登录的 context 和已打开的推荐页页签；
+页面没开会抛 `BossUiSurfaceUnavailable`，此时**提示用户手动点开推荐牛人页**，
+不要传 `allow_open=True` 绕过（那是给无人值守的定时任务用的）。
 
 ### 2. 抓取推荐卡片（只读）
 
-- patchright `connect_over_cdp("http://127.0.0.1:9222")`（解释器路径见 ops「宿主能力对照」）。
-- 页面 `https://www.zhipin.com/web/chat/recommend`，卡片在 iframe `/web/frame/recommend/`
-  （URL 带 jobid 参数；**注意与 `interaction` 后缀的收藏页 frame 区分**）。
-- **滚动加载全量**：循环 `window.scrollBy(0, 2000)`（间隔约 1 秒），直到 `li.card-item`
-  数量连续 4 轮不增（实测一屏约 60 张，全量约 195 张）。
-- 每张卡片提取：`[data-geek]` 属性 = encryptGeekId、`.avatar` 的 `alt` = 姓名、
-  头像性别图标、`innerText`（含薪资 / 年龄 / 工龄 / 学历 / 期望 / 优势 / 标签 / 工作经历时间线）。
-- **按 encryptGeekId 去重**：滚动会让卡片重复进入 DOM，按 innerText 做 key 会因截断撞车。
+```python
+cards = session.collect_recommend_cards(max_cards=MAX_CARDS)
+```
+
+返回每张卡片的 `id`（encryptGeekId）、`name`、`gender`、`text`（含薪资 / 年龄 /
+工龄 / 学历 / 期望 / 优势 / 标签 / 工作经历时间线）。滚动节奏、距离随机化、
+按 id 去重、frame 选择、每轮风控检查都在函数内部处理，**不要自己写滚动循环**。
 
 ### 3. 评估（卡片即证据，无需拉简历）
 
 - 推荐流卡片**无 securityId**，`hr resume` 不可用；卡片文本已含工作经历与标签，足够评估。
-- 先按已确认的硬条件过滤，再按 JD 维度打分（核心客群 / 场景经验、行业匹配、量化业绩、
-  稳定性与年限、薪资带、活跃度）。
-- **注意**：点头像是照片预览、不是简历抽屉，不要点；直接用卡片信息。
+- 先按已确认的硬条件过滤，再按 JD 维度打分（核心客群 / 场景经验、行业匹配、
+  量化业绩、稳定性与年限、薪资带、活跃度）。
+- **注意**：点头像是照片预览、不是简历抽屉，不要点。
 
 ### 4. 打招呼（≥ THRESHOLD 分，逐个慢速）
 
-- 逐个卡片：`scroll_into_view_if_needed` → 点卡片内文字为「打招呼」的 `button` → 等待 3 秒。
+- 每次点击前调 `session.guard()` —— 风控或掉线会立刻抛异常终止本轮。
+- 逐个卡片：滚动到可见 → 点卡片内文字为「打招呼」的按钮 → 等待 3 秒。
 - **成功标志**：按钮变为「继续沟通」；侧边「沟通」角标数 +1。
-- **免费通道**：推荐流打招呼走 VIP 免费额度，与搜索页付费畅聊卡是两回事，不会弹付费墙。
-- **节奏**：每次间隔 ≥ 8 秒；单轮总数 ≤ `MAX_PER_ROUND`；出现验证页或异常立即停止转人工。
+- **免费通道**：推荐流打招呼走 VIP 免费额度，不会弹付费墙。
+- **节奏**：每次间隔 ≥ 8 秒；单轮总数 ≤ `MAX_GREET`。
 - 跳过按钮不是「打招呼」的卡片（已沟通过的显示「继续沟通」）。
+
+捕获到 `BossRiskPageDetected` 或 `BossSessionLoggedOut` 时：**立即停止剩余操作**，
+汇报已完成的部分并转人工，绝不重试、绝不绕过。
 
 ### 5. 核验与汇报
 
-- `hr chat --label-id 0` 拉最新会话，对新增 friend_id 逐个 `hr chatmsg` 识别归属
-  （推荐流会话与候选人的对应关系只能在消息里确认，简历卡 `user.name` 即姓名）。
+- `hr chat --label-id 0` 拉最新会话，对新增 friend_id 逐个 `hr chatmsg` 识别归属。
 - 汇报：打招呼名单（姓名 / 评分 / 核心命中 / 新 friend_id）、未达线名单简述、
   剩余可跟进建议。
-- 可选跟进：对已建会话者按用户授权发定制话术（`hr reply`，逐次确认）。
+- 收尾 `session.close()`（只断开自动化连接，不关用户浏览器）。
 
-## 常见坑
+## 选择器失效时
 
-- 推荐流 frame 选择器须排除 `/web/frame/recommend/interaction`（那是收藏互动页）。
-- 头像图标判定要遍历 `use` 元素取 `getAttribute("xlink:href")`——
-  `use[xlink:href]` 这个 CSS 选择器在 `evaluate` 里非法。
-- 打招呼后的消息方向与送达核验，规则同 ops「防重复铁律」。
+`health_report()` 报「选择器体检未通过，缺失 X」= 页面结构变了。
+改 `src/boss_agent_cli/automation/boss_selectors.py` 里对应的 `SelectorGroup`
+（每组支持多个备选，加一个新的即可），**不要在 SOP 里另写一套选择器**。
 
 ## 验证
 
-① 体检四连通过；② 目标职位已与用户确认；③ 卡片全量抓取（数量稳定不再增长）；
-④ 触达对象全部满足用户已授权的硬条件；⑤ 每个打招呼按钮变「继续沟通」；
-⑥ 会话核验 N/N；⑦ 全程零付费、无风控页触发。
+① 体检四连通过；② `health_report().ok` 为真；③ 目标职位已与用户确认；
+④ 抓取量 ≤ `MAX_CARDS`；⑤ 触达对象全部满足已授权的硬条件；
+⑥ 每个打招呼按钮变「继续沟通」；⑦ 会话核验 N/N；⑧ 全程零付费、无风控页触发。

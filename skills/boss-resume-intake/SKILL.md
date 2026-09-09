@@ -53,9 +53,21 @@ boss --role recruiter hr reply <fid> "您好，方便发一份完整简历（附
 ### 5. 接收（轮询附件弹窗）
 
 - 检查所有会话是否出现 `bizType=14` 且 `dialog.operated != true` 的附件请求。
-- patchright 接管沟通页 `https://www.zhipin.com/web/chat/index`，逐会话：
-  点列表条目（`div,li` filter 姓氏 + 职位名）→ 点可见的「同意」按钮（多个同名按钮时
-  取最后一个可见且文本恰为「同意」者）→ 确认待同意计数减少。
+- **浏览器必须已停在沟通页**，自动化不做页面导航：
+
+```python
+from boss_agent_cli.automation.boss_browser import SURFACE_CHAT, attach_recruiter_surface
+
+session = attach_recruiter_surface(cdp_url="http://127.0.0.1:9222", surface=SURFACE_CHAT)
+report = session.health_report()
+if not report.ok:
+    raise SystemExit(report.reason)
+```
+
+- 逐会话：点列表条目（姓氏 + 职位名定位）→ 点可见的「同意」按钮（多个同名按钮时
+  取最后一个可见且文本恰为「同意」者，选择器见 `session.selectors.consent_button`）→
+  确认待同意计数减少。
+- **每个会话操作前调 `session.guard()`**：风控或掉线立刻终止本轮。
 - **节奏**：一次一个会话、间隔 ≥ 3 秒；每轮写操作总数 ≤ 3。
 
 ### 6. 下载
@@ -85,6 +97,9 @@ boss --role recruiter hr reply <fid> "您好，方便发一份完整简历（附
 
 ## 定时巡检模式（用户要求"挂自动巡检"时）
 
+- 无人值守时没人能手动点开沟通页，这是**唯一**可以传
+  `attach_recruiter_surface(..., allow_open=True)` 的场景 —— 它仍在用户已有的
+  context 内新开页签（共享登录 Cookie），不会新建 context。有人值守时不要用。
 - 定时任务 payload 要点：引用本 SOP + `boss-agent-cli-ops`；读进度文件增量执行；
   每轮写操作 ≤ 3、间隔 ≥ 5 秒；每轮每人最多 1 条消息；风控页出现即中止并在日志写
   「需人工验证」；满额或过截止自动禁用任务。
@@ -93,6 +108,6 @@ boss --role recruiter hr reply <fid> "您好，方便发一份完整简历（附
 
 ## 验证
 
-① 体检四连通过；② 新会话全部核验（无硬条件不符者被触达）；③ 每个索要话术计数 = 1；
-④ 附件同意有 toast 或计数断言；⑤ PDF `%PDF` 头校验通过；⑥ 评估覆盖每份新简历；
-⑦ 简历留存位置已告知用户；⑧ 全程零付费、无风控触发。
+① 体检四连通过；② `health_report().ok` 为真；③ 新会话全部核验（无硬条件不符者被触达）；④ 每个索要话术计数 = 1；
+⑤ 附件同意有 toast 或计数断言；⑥ PDF `%PDF` 头校验通过；⑦ 评估覆盖每份新简历；
+⑧ 简历留存位置已告知用户；⑨ 全程零付费、无风控触发。
