@@ -118,6 +118,12 @@ session = attach_recruiter_surface(cdp_url="http://127.0.0.1:9222", surface=SURF
    不要传 `allow_open=True`（那只给无人值守的定时任务用，且仍在同一 context 内开页签）。
 2. **动作前后检风控与掉线**：`session.guard()` 命中即抛
    `BossRiskPageDetected` / `BossSessionLoggedOut`，必须停手转人工。
+   `BossRiskPageDetected` 继承 API 通道的 `PlatformRiskError`（`code = ACCOUNT_RISK`），
+   所以两条通道的风控走同一条终止分支；给用户的恢复动作用
+   `display.risk_error_contract(exc.code)` 取，与 CLI 命令逐字一致。
+   **平台响应码侧**：`code 36` = 账号风控，`code 37` 按文案分类 ——
+   只有明确指向 token 过期才刷新，其余（含语义不明）一律 `ENVIRONMENT_RISK`，
+   `recoverable=false`，**不刷新、不重试、不重新登录**。
 3. **滚动走节流、距离随机、有上限**：`collect_recommend_cards(max_cards=N)`。
    匀速定距滚动是采集特征；一次拉全量推荐池是采集行为而非浏览行为。
 

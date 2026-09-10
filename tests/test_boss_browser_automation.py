@@ -380,3 +380,42 @@ def test_preferred_context_falls_back_to_first_when_no_zhipin_page():
 	second = FakeContext([FakePage("about:blank")])
 
 	assert preferred_context([first, second], selectors) is first
+
+
+# ── 与 API 通道的风控体系打通 ───────────────────────────────────
+
+
+def test_ui_risk_shares_the_platform_risk_base_class():
+	"""按 PlatformRiskError 捕获的执行器，也要能在「页面上看到风控」时终止。"""
+	from boss_agent_cli.api.client import PlatformRiskError
+
+	assert issubclass(BossRiskPageDetected, PlatformRiskError)
+
+
+def test_ui_risk_carries_the_same_code_as_account_risk():
+	from boss_agent_cli.api.client import AccountRiskError
+
+	assert BossRiskPageDetected.code == AccountRiskError.code == "ACCOUNT_RISK"
+
+
+def test_ui_risk_resolves_to_the_shared_recovery_contract():
+	"""UI 通道与 API 通道给用户的恢复动作必须逐字一致，真源是 display。"""
+	from boss_agent_cli.display import risk_error_contract
+
+	page = FakePage("https://www.zhipin.com/verify.html?code=36")
+	try:
+		_session(page).guard()
+	except BossRiskPageDetected as exc:
+		recovery, hints = risk_error_contract(exc.code)
+	else:  # pragma: no cover - guard 必须抛
+		raise AssertionError("guard 应当抛出风控异常")
+
+	assert "停止自动化访问" in recovery
+	assert hints["next_actions"]
+
+
+def test_logged_out_is_not_a_risk_error():
+	"""掉线是登录态问题，不该被执行器当成风控停批。"""
+	from boss_agent_cli.api.client import PlatformRiskError
+
+	assert not issubclass(BossSessionLoggedOut, PlatformRiskError)

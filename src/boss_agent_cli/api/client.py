@@ -4,6 +4,7 @@ from typing import Any
 from boss_agent_cli.api import endpoints
 from boss_agent_cli.api._base_client import _BaseHttpClient
 from boss_agent_cli.api.httpx_helpers import make_client_registry
+from boss_agent_cli.api.zhipin_errors import classify_code_37, response_message
 
 # atexit safeguard: close any BossClient instances not explicitly closed
 _OPEN_CLIENTS, _close_open_clients = make_client_registry()
@@ -16,12 +17,39 @@ class AuthError(Exception):
 	pass
 
 
-class AccountRiskError(Exception):
-	"""BOSS 直聘风控拦截（code 36）：检测到异常行为。"""
+class PlatformRiskError(Exception):
+	"""平台风控类异常的共同基类：命中即终止，不重试、不换通道、不继续下一项。
+
+	执行器（福利筛选线程池、batch-greet、wizard runner）统一按本基类捕获，
+	新增一个风控码只需在此登记子类，不必逐个执行器加分支（Issue #419）。
+	``code`` 是信封里的稳定错误码，与 ``SCHEMA_DATA["error_codes"]`` 一一对应。
+	"""
+
+	code: str = "ACCOUNT_RISK"
 
 	def __init__(self, message: str = "", is_cdp: bool = False):
 		self.is_cdp = is_cdp
 		super().__init__(message)
+
+
+class AccountRiskError(PlatformRiskError):
+	"""BOSS 直聘风控拦截（code 36）：检测到异常行为。"""
+
+	code = "ACCOUNT_RISK"
+
+
+class EnvironmentRiskError(PlatformRiskError):
+	"""BOSS 直聘访问环境风控（code 37），不等同于登录过期。"""
+
+	code = "ENVIRONMENT_RISK"
+
+
+#: 风控错误码 → 异常类。平台 adapter 的 ``parse_error`` 走响应字典路径时返回的是码，
+#: 执行器用这张表把码升格为异常，与浏览器通道抛出的异常形态走同一条终止分支。
+RISK_ERROR_BY_CODE: dict[str, type[PlatformRiskError]] = {
+	AccountRiskError.code: AccountRiskError,
+	EnvironmentRiskError.code: EnvironmentRiskError,
+}
 
 
 class BossClient(_BaseHttpClient):
@@ -40,6 +68,9 @@ class BossClient(_BaseHttpClient):
 	def _unregister(self) -> None:
 		_OPEN_CLIENTS.discard(self)
 
+	def _should_refresh_token_response(self, data: dict[str, Any]) -> bool:
+		return data.get("code") == endpoints.CODE_STOKEN_EXPIRED and classify_code_37(data) == "token_expired"
+
 	# ── Browser request (high-risk ops) ──────────────────────────────
 
 	def _browser_request(
@@ -51,17 +82,27 @@ class BossClient(_BaseHttpClient):
 		data: dict[str, Any] | None = None,
 		browser_source: str | None = None,
 	) -> dict[str, Any]:
+		# 单次请求，不重试：浏览器通道的 stoken 由页面 JS 生成，force_refresh 拿不到新凭证，
+		# 重试只是对已被风控拦截的高风险端点再打一次（见 docs/research/platforms/zhipin.md 红线）。
 		browser = self._get_browser(browser_source=browser_source)
 		result = browser.request(method, url, params=params, data=data)
 		code = result.get("code")
+		is_cdp = getattr(browser, "_is_cdp", False)
+		mode = "CDP" if is_cdp else ("Bridge" if getattr(browser, "_is_bridge", False) else "headless patchright")
 		if code == endpoints.CODE_ACCOUNT_RISK:
-			msg = result.get("message", "账户存在异常行为")
-			is_cdp = getattr(browser, "_is_cdp", False)
-			mode = "CDP" if is_cdp else ("Bridge" if getattr(browser, "_is_bridge", False) else "headless patchright")
+			msg = response_message(result) or "账户存在异常行为"
 			raise AccountRiskError(
 				f"BOSS 直聘风控拦截 (code {code}): {msg}。"
 				f"当前浏览器模式: {mode}。"
 				f"建议：停止自动化访问并回到 BOSS 直聘官方页面手动处理。",
+				is_cdp=is_cdp,
+			)
+		if code == endpoints.CODE_STOKEN_EXPIRED and classify_code_37(result) == "environment_risk":
+			msg = response_message(result) or "未知 code 37 响应"
+			raise EnvironmentRiskError(
+				f"BOSS 直聘访问环境风控 (code {code}): {msg}。"
+				f"当前浏览器模式: {mode}。已停止且未刷新或重试；"
+				"请保留当前专用 profile，在官方页面确认后降低访问频率。",
 				is_cdp=is_cdp,
 			)
 		return result

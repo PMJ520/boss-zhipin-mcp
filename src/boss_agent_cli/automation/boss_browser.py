@@ -24,6 +24,7 @@ import random
 from pathlib import Path
 from typing import Any, Protocol, cast
 
+from boss_agent_cli.api.client import PlatformRiskError
 from boss_agent_cli.api.throttle import RequestThrottle
 from boss_agent_cli.automation.boss_selectors import (
 	SURFACE_CHAT,
@@ -84,8 +85,17 @@ class BossUiSurfaceUnavailable(RuntimeError):
 	"""目标工作面没有已打开的页签，且未获准自行打开。"""
 
 
-class BossRiskPageDetected(RuntimeError):
-	"""命中平台风控页。调用方必须停手转人工，绝不自动重试或绕过。"""
+class BossRiskPageDetected(PlatformRiskError):
+	"""命中平台风控页。调用方必须停手转人工，绝不自动重试或绕过。
+
+	继承 ``PlatformRiskError`` 是为了让 UI 通道与 API 通道的风控走同一条终止分支：
+	按基类捕获的执行器（福利筛选线程池、batch-greet、wizard runner）不必再为
+	「页面上看到风控」单独加分支。``code`` 取 ``ACCOUNT_RISK``——BOSS 的风控页
+	URL 本身就是 ``verify.html?code=36``，与账号风控是同一个码。
+	恢复动作文案由 ``display.risk_error_contract(exc.code)` 给出，与 API 通道逐字一致。
+	"""
+
+	code = "ACCOUNT_RISK"
 
 
 class BossSessionLoggedOut(RuntimeError):

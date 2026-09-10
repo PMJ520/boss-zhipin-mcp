@@ -4,6 +4,22 @@
 
 ## [Unreleased]
 
+### Changed（含 Breaking Change）
+- **code 37 改为按响应语境分类（对外契约变更）。** 此前所有 code 37 一律全局映射为 `TOKEN_REFRESH_FAILED`
+  （`recoverable=true`，恢复动作 `boss login`）。现在只有文案明确指向 token/stoken 过期的 code 37 保持该行为；
+  环境风险文案及语义不明确的 code 37 一律发新的 `ENVIRONMENT_RISK`（`recoverable=false`），立即停止且不刷新、
+  不重试、不提示重新登录。候选人与招聘者的 httpx 刷新判定与平台 adapter 使用同一分类器
+  （`boss_agent_cli.api.zhipin_errors.classify_code_37`）；候选人浏览器通道额外在环境风控上直接终止。
+  按错误码分支的下游 Agent 请新增 `ENVIRONMENT_RISK` 终止分支，绝不对其自动登录/刷新/重试。
+
+### Changed
+- **UI 通道的风控异常并入 `PlatformRiskError` 体系。** `BossRiskPageDetected` 改为继承
+  `PlatformRiskError` 并带 `code = ACCOUNT_RISK`（BOSS 风控页 URL 本身就是
+  `verify.html?code=36`），使「页面上看到风控」与「响应码是风控」走同一条终止分支——
+  按基类捕获的执行器（福利筛选线程池、batch-greet、wizard runner）不必再为 UI 通道
+  单独加分支，恢复动作文案统一由 `display.risk_error_contract()` 给出。
+  `BossSessionLoggedOut` 刻意不并入：掉线是登录态问题，不该被执行器当成风控停批。
+
 ### Added
 - **调试浏览器支持子 profile 选择**。`scripts/launch_boss_browser.py` 启动前探测
   user-data-dir 下已有的子 profile（判据是目录里有 Chrome 写的 `Preferences`，
@@ -111,6 +127,16 @@
   强制走浏览器通道获取职位卡片；既有 `job_card()` 的 httpx 优先行为完全不变。
 
 ### Fixed
+- **风控类异常在三个执行器中的终止语义收敛（Issue #419）。** `AccountRiskError` / `EnvironmentRiskError`
+  现在共享基类 `PlatformRiskError`（带稳定 `code`），新增风控码只需登记子类。此前三处执行器会反转或吞掉终止语义：
+  福利筛选线程池的 `except Exception` 会吞掉浏览器通道抛出的风控异常并继续扫描整页；`batch-greet` 靠
+  「频率」字样判停批，code 36 会被重试一次后继续下一个候选人，code 37 环境风控则被打成 `ok:true` +
+  `stopped_reason="RATE_LIMITED"`；wizard runner 的兜底把两者降级成 `NETWORK_ERROR` + 「重试当前 run_id」。
+  现在三处都立即停止、不重试、不继续下一项：线程池取消尚未开始的详情请求并原样上抛；`batch-greet` 命中风控时
+  信封改为 `ok:false` + 对应错误码 + `recoverable=false`，已成功项随 `error.details.greeted` 带回；
+  wizard runner 走专门分支，`recoverable=false`，恢复动作与单次命令路径逐字一致（`display.RISK_ERROR_CONTRACTS`
+  为唯一真源）。wizard 的 `_classify_action_error` 对风控码不再落到「稍后重试」兜底；runner 同时把
+  `BrowserSourceUnavailable` / `BrowserSourceUnsupported` 映射为策略错误码 / `NOT_SUPPORTED`，不再兜成 `NETWORK_ERROR`。
 - **stoken 静默刷新现在遵守 `browser_source` 策略表（Issue #387 seam 收尾）。** #410 把浏览器通道
   选择收进策略表后，httpx 通道的 stoken 刷新（`_base_client._request` → `AuthManager.force_refresh`）
   仍绕过策略：`stored-cookie` 下 stoken 过期照样会「CDP 不可用，降级到 headless」，起一个 headless
