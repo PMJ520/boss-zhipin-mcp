@@ -6,7 +6,8 @@
 
 本模块把三件「写错就掉线」的机械动作固化下来：
 
-1. **只复用，不导航**。连上 CDP 后取 ``contexts[0]`` 里用户已经打开的页签。
+1. **只复用，不导航**。连上 CDP 后在用户已有的全部 context 里找已打开的页签
+   （同一 user-data-dir 下开了多个子 profile 时会有多个 context，顺序不保证）。
    ``new_context()`` 建的是隔离上下文、不共享 Cookie，在里面打开招聘页等于未登录
    会话；而 ``page.goto()`` 是整页冷启动，会触发一次完整鉴权握手，凭据稍有不一致
    就被判失效并踢下线（实测：手动点侧边栏正常，自动化导航必掉线）。
@@ -42,6 +43,9 @@ __all__ = [
 	"BossSessionLoggedOut",
 	"BossUiSurfaceUnavailable",
 	"attach_recruiter_surface",
+	"find_surface_page",
+	"find_surface_page_in_contexts",
+	"preferred_context",
 ]
 
 #: UI 动作间隔。比 API 通道的 (1.5, 3.0) 明显放慢：UI 动作对应真人的看、想、点。
@@ -144,12 +148,14 @@ def attach_recruiter_surface(
 		raise BossUiSurfaceUnavailable("CDP 浏览器没有可用 context；请确认调试浏览器已启动并已登录")
 
 	# 只用用户已有的 context：new_context() 不共享 Cookie，在里面开招聘页 = 未登录会话。
-	context = browser.contexts[0]
-	page = find_surface_page(context.pages, surface, config)
+	# 遍历全部 context 而不是取 contexts[0]：同一 user-data-dir 下开了多个子 profile 时，
+	# 一个 Chrome 进程会暴露多个 context，contexts[0] 未必是登录着招聘者身份的那个。
+	page = find_surface_page_in_contexts(browser.contexts, surface, config)
 	if page is None:
 		if not allow_open:
 			pw.stop()
 			raise BossUiSurfaceUnavailable(_surface_hint(surface, config))
+		context = preferred_context(browser.contexts, config)
 		page = context.new_page()
 		page.goto(_surface_url(surface, config), wait_until="domcontentloaded", timeout=20000)
 
@@ -173,6 +179,35 @@ def find_surface_page(pages: list[Any], surface: str, selectors: BossRecruiterSe
 		if any(fragment in url for fragment in fragments):
 			return page
 	return None
+
+
+def find_surface_page_in_contexts(contexts: list[Any], surface: str, selectors: BossRecruiterSelectors) -> Any | None:
+	"""在所有 context 的所有页签里找目标工作面。
+
+	多子 profile 场景下 context 不止一个，且顺序不保证登录态在前，所以要全扫。
+	"""
+	for context in contexts:
+		page = find_surface_page(getattr(context, "pages", None) or [], surface, selectors)
+		if page is not None:
+			return page
+	return None
+
+
+def preferred_context(contexts: list[Any], selectors: BossRecruiterSelectors) -> Any:
+	"""allow_open 时该在哪个 context 里开页签。
+
+	优先选已经有 zhipin 页面的那个——它大概率就是用户登录着的 profile；
+	都没有才回落第一个。
+	"""
+	known_fragments = tuple(
+		fragment for fragments in selectors.surface_url_fragments.values() for fragment in fragments
+	)
+	for context in contexts:
+		for page in getattr(context, "pages", None) or []:
+			url = getattr(page, "url", "") or ""
+			if "zhipin.com" in url or any(fragment in url for fragment in known_fragments):
+				return context
+	return contexts[0]
 
 
 def _surface_url(surface: str, selectors: BossRecruiterSelectors) -> str:

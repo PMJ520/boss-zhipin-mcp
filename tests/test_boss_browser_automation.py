@@ -17,6 +17,8 @@ from boss_agent_cli.automation.boss_browser import (
 	BossSessionLoggedOut,
 	BossUiSurfaceUnavailable,
 	find_surface_page,
+	find_surface_page_in_contexts,
+	preferred_context,
 )
 from boss_agent_cli.automation.boss_selectors import BossRecruiterSelectors
 
@@ -328,3 +330,53 @@ def test_health_report_flags_missing_frame():
 
 	assert not report.ok
 	assert "iframe" in report.reason
+
+
+# ── 多子 profile：一个 Chrome 进程会暴露多个 context ─────────────
+
+
+class FakeContext:
+	def __init__(self, pages: list[FakePage]) -> None:
+		self.pages = pages
+		self.new_pages: list[FakePage] = []
+
+	def new_page(self) -> FakePage:
+		page = FakePage("about:blank")
+		self.new_pages.append(page)
+		self.pages.append(page)
+		return page
+
+
+def test_surface_page_found_in_a_later_context():
+	"""contexts[0] 未必是登录着招聘者身份的那个 profile。"""
+	selectors = BossRecruiterSelectors()
+	target = FakePage("https://www.zhipin.com/web/chat/recommend?jobid=1")
+	contexts = [
+		FakeContext([FakePage("https://mail.example.com")]),
+		FakeContext([FakePage("about:blank"), target]),
+	]
+
+	assert find_surface_page_in_contexts(contexts, SURFACE_RECOMMEND, selectors) is target
+
+
+def test_surface_page_missing_across_all_contexts():
+	selectors = BossRecruiterSelectors()
+	contexts = [FakeContext([FakePage("about:blank")]), FakeContext([FakePage("https://example.com")])]
+
+	assert find_surface_page_in_contexts(contexts, SURFACE_RECOMMEND, selectors) is None
+
+
+def test_preferred_context_picks_the_one_already_on_zhipin():
+	selectors = BossRecruiterSelectors()
+	other = FakeContext([FakePage("https://example.com")])
+	logged_in = FakeContext([FakePage("https://www.zhipin.com/web/chat/index")])
+
+	assert preferred_context([other, logged_in], selectors) is logged_in
+
+
+def test_preferred_context_falls_back_to_first_when_no_zhipin_page():
+	selectors = BossRecruiterSelectors()
+	first = FakeContext([FakePage("https://example.com")])
+	second = FakeContext([FakePage("about:blank")])
+
+	assert preferred_context([first, second], selectors) is first

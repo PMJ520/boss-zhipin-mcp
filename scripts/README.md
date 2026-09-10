@@ -15,9 +15,15 @@ BOSS_SMOKE_DRY_RUN=1 uv run python scripts/smoke_p0.py   # 只打印步骤不执
 ## launch_boss_browser.py
 启动专用调试浏览器：持久 Profile（`~/.boss-agent/manual-browser-profile`）+ CDP 只绑 `127.0.0.1:9222`。跨平台自动定位 Chrome / Edge / Chromium；端口已监听时复用现有实例而不重复启动。招聘 SOP 的前置依赖。
 
+**子 profile**：所有 profile 共用同一个 user-data-dir（Chrome 的 `--profile-directory`），因此**共用 CDP 端口 9222**，SOP 里的 `--cdp-url` 不随 profile 变化。每个 profile 有独立 Cookie —— 会话被平台判失效时可以另起一个干净的，而不必污染原来那个。启动时若检测到多个已有 profile 会列出并让你选（按最近使用排序），只有真正被 Chrome 用过（目录里有 `Preferences`）的才算数。
+
 ```bash
-python scripts/launch_boss_browser.py                # 启动并打开 BOSS 首页
-python scripts/launch_boss_browser.py --print-only   # 只打印启动命令，便于手动执行
+python scripts/launch_boss_browser.py                # 有多个 profile 时交互选择
+python scripts/launch_boss_browser.py --list-profiles # 只列出，不启动
+python scripts/launch_boss_browser.py --profile "Profile 1"
+python scripts/launch_boss_browser.py --new-profile   # 直接新开一个，全新登录态
+python scripts/launch_boss_browser.py --no-prompt     # 非交互：用最近使用过的
+python scripts/launch_boss_browser.py --print-only    # 只打印启动命令
 python scripts/launch_boss_browser.py --port 9223 --no-open-url
 ```
 

@@ -5,6 +5,13 @@
 ## [Unreleased]
 
 ### Added
+- **调试浏览器支持子 profile 选择**。`scripts/launch_boss_browser.py` 启动前探测
+  user-data-dir 下已有的子 profile（判据是目录里有 Chrome 写的 `Preferences`，
+  空目录不算），按最近使用排序列出，让用户选复用哪个或新开一个；
+  `--list-profiles` / `--profile` / `--new-profile` / `--no-prompt` 覆盖非交互场景。
+  所有 profile 共用同一 user-data-dir，因此**共用 CDP 端口 9222**，SOP 里的
+  `--cdp-url` 不随 profile 变化；而各 profile 的 Cookie 相互独立，会话被平台判失效
+  时可以另起一个干净的，不必污染原来那个。
 - **BOSS 招聘者 UI 自动化代码层**（`automation/boss_browser.py` + `boss_selectors.py`）。
   此前 BOSS 侧的 UI 动作（收藏 / 打招呼 / 同意附件）完全没有代码支撑，由 AI 每轮现写
   patchright、只有 SOP 散文约束——而这恰恰是风险最高的通道；项目原有的节流与 context
@@ -34,6 +41,10 @@
   端口占用检测从 `Get-NetTCPConnection` 改为 `socket.connect_ex`。
 
 ### Changed
+- `attach_recruiter_surface` 遍历全部 browser context 查找目标页签，不再取
+  `contexts[0]`：同一 user-data-dir 下开了多个子 profile 时，一个 Chrome 进程会
+  暴露多个 context，顺序不保证登录着招聘者身份的那个在前。`allow_open` 新开页签时
+  也优先选已有 zhipin 页面的 context。
 - **三条 SOP 的浏览器动作改为调用代码层，SOP 只留决策。** 滚动循环、frame 选择、
   选择器字面量、去重逻辑从散文里删除，改为 `attach_recruiter_surface()` /
   `health_report()` / `collect_recommend_cards()` / `guard()`；SOP 保留阈值、授权、

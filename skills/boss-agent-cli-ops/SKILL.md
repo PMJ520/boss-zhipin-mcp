@@ -44,6 +44,8 @@ CLI 自身跨平台，数据目录统一是 `~/.boss-agent/`（Windows PowerShel
    Codex 等宿主；`--list` 先看探测结果，`--host` 指定单个宿主）。
 6. **启动调试浏览器**：`python scripts/launch_boss_browser.py`
    （专用持久 Profile；CDP 仅绑 `127.0.0.1:9222`；端口已监听则复用不重复启动）。
+   已有多个子 profile 时脚本会列出让用户选；需要一个干净登录态时用 `--new-profile`
+   （各 profile Cookie 独立，但共用同一 user-data-dir 与同一个 CDP 端口）。
 7. **验证 CDP**：`curl http://127.0.0.1:9222/json/version` 返回浏览器版本即就绪。
 8. **登录（唯一需用户参与的一步）**：请用户在弹出的浏览器里登录 BOSS，切换到招聘者
    身份并打开在招职位页；用户确认后执行三连验证：
