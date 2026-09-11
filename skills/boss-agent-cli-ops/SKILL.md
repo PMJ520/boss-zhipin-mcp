@@ -125,15 +125,25 @@ session = attach_recruiter_surface(cdp_url="http://127.0.0.1:9222", surface=SURF
    只有明确指向 token 过期才刷新，其余（含语义不明）一律 `ENVIRONMENT_RISK`，
    `recoverable=false`，**不刷新、不重试、不重新登录**。
 3. **滚动走节流、距离随机、有上限**：`collect_recommend_cards(max_cards=N)`。
-   匀速定距滚动是采集特征；一次拉全量推荐池是采集行为而非浏览行为。
+   用的是真实滚轮事件（`mouse.wheel`）而不是 `window.scrollBy`——后者直接改
+   scrollTop、不产生 wheel 事件序列，页面侧能分辨。位移随机且偶尔回滚。
+4. **点击一律用 `session.human_click(locator, kind=...)`，不要直接 `locator.click()`。**
+   它会把指针沿带抖动的轨迹移过去、落点在元素框内随机偏移（不是正中心）、
+   按下前有瞬时停顿。零位移的点击是最廉价的自动化破绽。
+   `kind` 决定节奏档位：`read`（2-8s）< `click`（5-12s）< `write`（8-20s）——
+   打招呼、发消息这类**触达一律用 `write`**，不可撤回的动作慢比快值钱。
+   两个动作之间要留白时用 `session.pause("read")`，不要自己 `time.sleep`：
+   各档位有独立的高斯延迟 + 突发惩罚，自己 sleep 等于绕过节律器。
 
 选择器全部外置在 `automation/boss_selectors.py`。页面改版 → 改那里的
 `SelectorGroup`（每组支持多个备选），**不要在 SOP 或临时代码里另写一套**。
 开工前 `session.health_report()` 会把「结构变了」提前暴露成红灯。
 
 ### 防风控节奏
-每轮写操作 ≤ 3 次、动作间隔 ≥ 5 秒（推荐流打招呼 ≥ 8 秒，单轮 ≤ 5 个）。
-抓取同样要有上限，不要为了"抓全"而翻完整个列表。
+动作间隔由 `boss_browser` 的节律器保证（见上：`read` / `click` / `write` 三档，
+各自独立的高斯延迟 + 突发惩罚），**不要自己 sleep、也不要靠记住某个秒数**。
+仍需由任务约束的是**数量**：每轮写操作 ≤ 3 次、推荐流单轮打招呼 ≤ 5 个、
+抓取要有上限，不为"抓全"翻完整个列表。
 过程中出现验证页或异常，立即停止剩余操作转人工。
 
 ### 防重复铁律

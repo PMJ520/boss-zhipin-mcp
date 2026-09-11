@@ -21,11 +21,18 @@
 from __future__ import annotations
 
 import random
+import time
 from pathlib import Path
-from typing import Any, Protocol, cast
+from typing import Any, Callable, Protocol, cast
 
 from boss_agent_cli.api.client import PlatformRiskError
-from boss_agent_cli.api.throttle import RequestThrottle
+from boss_agent_cli.automation.human_pacing import (
+	ActionPacer,
+	aim_pause_seconds,
+	point_in_box,
+	pointer_path,
+	scroll_delta,
+)
 from boss_agent_cli.automation.boss_selectors import (
 	SURFACE_CHAT,
 	SURFACE_RECOMMEND,
@@ -49,18 +56,22 @@ __all__ = [
 	"preferred_context",
 ]
 
-#: UI 动作间隔。比 API 通道的 (1.5, 3.0) 明显放慢：UI 动作对应真人的看、想、点。
-UI_DELAY_RANGE = (3.0, 8.0)
-
-#: 单次滚动距离范围（像素）。随机化是刻意的——匀速定距滚动本身就是强自动化特征。
-SCROLL_DISTANCE_RANGE = (600, 2000)
-
 #: 滚动轮次硬上限，防止页面异常时无限滚。
 MAX_SCROLL_ROUNDS = 40
+
+#: 指针移动的分步数范围，交给 Playwright 的 ``steps`` 参数。
+#: 一步到位 = 瞬移，是零成本就能避免的自动化伪影。
+POINTER_STEPS_RANGE = (8, 24)
 
 
 class LocatorLike(Protocol):
 	def count(self) -> int: ...
+
+
+class MouseLike(Protocol):
+	def move(self, x: float, y: float, *, steps: int = 1) -> None: ...
+	def click(self, x: float, y: float) -> None: ...
+	def wheel(self, delta_x: float, delta_y: float) -> None: ...
 
 
 class FrameLike(Protocol):
@@ -75,6 +86,8 @@ class PageLike(Protocol):
 
 	@property
 	def frames(self) -> list[Any]: ...
+	@property
+	def mouse(self) -> MouseLike: ...
 	def title(self) -> str: ...
 	def content(self) -> str: ...
 	def locator(self, selector: str) -> LocatorLike: ...
@@ -248,16 +261,23 @@ class BossRecruiterUiSession:
 		*,
 		surface: str,
 		selectors: BossRecruiterSelectors | None = None,
-		throttle: RequestThrottle | None = None,
+		pacer: ActionPacer | None = None,
+		rng: random.Random | None = None,
+		sleep_fn: Callable[[float], None] = time.sleep,
 		diagnostics_dir: Path | None = None,
 		_pw: Any = None,
 	) -> None:
 		self._page = page
 		self._surface = surface
 		self._selectors = selectors or BossRecruiterSelectors()
-		self._throttle = throttle or RequestThrottle(UI_DELAY_RANGE)
+		self._pacer = pacer or ActionPacer()
+		self._rng = rng or random.Random()
+		self._sleep = sleep_fn
 		self._diagnostics_dir = diagnostics_dir
 		self._pw = _pw
+		# 指针当前位置。Playwright 不暴露它，自己记账才能生成连续轨迹
+		# ——每次都从 (0,0) 起步是比瞬移更显眼的伪影。
+		self._pointer: tuple[float, float] = (0.0, 0.0)
 
 	@property
 	def page(self) -> PageLike:
@@ -373,11 +393,96 @@ class BossRecruiterUiSession:
 					break
 			else:
 				stable = 0
-			self._throttle.wait()
-			frame.evaluate(f"() => window.scrollBy(0, {random.randint(*SCROLL_DISTANCE_RANGE)})")
-			self._throttle.mark()
+			self._pacer.wait("scroll")
+			self._scroll_once(frame, scroll_delta(self._rng))
+			self._pacer.mark("scroll")
 
 		return list(collected.values())[:max_cards]
+
+	def human_click(self, locator: Any, *, kind: str = "click") -> bool:
+		"""把指针移过去再点，而不是凭空触发点击。
+
+		零位移的点击是自动化最廉价的破绽：真人要先把鼠标挪过来、落点有偏差、
+		按下前还有一瞬的停顿。拿不到元素框（元素不可见 / 已脱离文档）时回落到
+		locator 自己的 click，并返回 False 让调用方知道没走指针路径。
+		"""
+		self.guard()
+		self._pacer.wait(kind)
+		try:
+			box = locator.bounding_box()
+		except Exception:
+			box = None
+
+		moved = False
+		if box:
+			target = point_in_box(box, self._rng)
+			moved = self._move_pointer(target)
+			self._sleep(aim_pause_seconds(self._rng))
+		if moved:
+			mouse = self._mouse()
+			if mouse is not None:
+				mouse.click(*self._pointer)
+			else:
+				moved = False
+		if not moved:
+			locator.click()
+
+		self._pacer.mark(kind)
+		self.guard()
+		return moved
+
+	def pause(self, kind: str = "read") -> None:
+		"""按动作档位停一拍。调用方在两个动作之间显式留白时用。"""
+		self._pacer.wait(kind)
+		self._pacer.mark(kind)
+
+	def _mouse(self) -> MouseLike | None:
+		mouse = getattr(self._page, "mouse", None)
+		return cast("MouseLike", mouse) if mouse is not None else None
+
+	def _move_pointer(self, target: tuple[float, float]) -> bool:
+		"""沿带抖动的轨迹把指针移到目标，成功返回 True。"""
+		mouse = self._mouse()
+		if mouse is None:
+			return False
+		try:
+			for point in pointer_path(self._pointer, target, self._rng):
+				mouse.move(point[0], point[1], steps=self._rng.randint(*POINTER_STEPS_RANGE))
+				self._pointer = point
+		except Exception:
+			return False
+		self._pointer = target
+		return True
+
+	def _scroll_once(self, frame: FrameLike, delta: int) -> None:
+		"""优先用真实滚轮事件；拿不到指针或 frame 位置时回落 JS 滚动。
+
+		``window.scrollBy`` 是直接改 scrollTop，不产生 wheel 事件序列——页面侧
+		能分辨。滚轮作用于指针下方的元素，所以要先把指针落进 frame 区域内。
+		"""
+		mouse = self._mouse()
+		if mouse is not None:
+			box = self._frame_box(frame)
+			if box and self._move_pointer(point_in_box(box, self._rng)):
+				try:
+					mouse.wheel(0, delta)
+					return
+				except Exception:
+					pass
+		try:
+			frame.evaluate(f"() => window.scrollBy(0, {delta})")
+		except Exception:
+			pass
+
+	@staticmethod
+	def _frame_box(frame: FrameLike) -> dict[str, float] | None:
+		"""iframe 元素在页面里的位置，用于把指针落进去。"""
+		try:
+			element = frame.frame_element()  # type: ignore[attr-defined]
+			box = element.bounding_box()
+		except Exception:
+			return None
+		return box if isinstance(box, dict) else None
 
 	def close(self) -> None:
 		"""只断开自动化连接，不关用户的浏览器和页签。"""

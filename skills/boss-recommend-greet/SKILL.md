@@ -69,11 +69,16 @@ cards = session.collect_recommend_cards(max_cards=MAX_CARDS)
 
 ### 4. 打招呼（≥ THRESHOLD 分，逐个慢速）
 
-- 每次点击前调 `session.guard()` —— 风控或掉线会立刻抛异常终止本轮。
-- 逐个卡片：滚动到可见 → 点卡片内文字为「打招呼」的按钮 → 等待 3 秒。
+```python
+button = card.locator("button:has-text('打招呼')")
+session.human_click(button, kind="write")   # 触达档：指针轨迹 + 8-20 秒间隔
+```
+
+- `human_click` 内部已经做了：动作前后 `guard()`、节律等待、指针移动、随机落点。
+  **不要用 `locator.click()`，也不要自己 `time.sleep`** —— 都会绕过这些。
 - **成功标志**：按钮变为「继续沟通」；侧边「沟通」角标数 +1。
 - **免费通道**：推荐流打招呼走 VIP 免费额度，不会弹付费墙。
-- **节奏**：每次间隔 ≥ 8 秒；单轮总数 ≤ `MAX_GREET`。
+- **单轮总数 ≤ `MAX_GREET`**；间隔由 `write` 档位保证，不需要手写。
 - 跳过按钮不是「打招呼」的卡片（已沟通过的显示「继续沟通」）。
 
 捕获到 `BossRiskPageDetected` 或 `BossSessionLoggedOut` 时：**立即停止剩余操作**，

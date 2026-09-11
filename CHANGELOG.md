@@ -12,7 +12,24 @@
   （`boss_agent_cli.api.zhipin_errors.classify_code_37`）；候选人浏览器通道额外在环境风控上直接终止。
   按错误码分支的下游 Agent 请新增 `ENVIRONMENT_RISK` 终止分支，绝不对其自动登录/刷新/重试。
 
+### Added
+- **动作节律与指针轨迹下沉到代码**（`automation/human_pacing.py`）。此前 UI 动作的
+  间隔只写在 SOP 散文里（「≥8 秒」），靠 AI 每轮自己 `sleep`——没有代码保障，漏一次
+  就是一串毫秒级连点。现在按动作类型分档（`read` 2-6s / `click` 5-12s /
+  `write` 8-20s），每档独立持有 `RequestThrottle`（高斯延迟 + 突发惩罚 + 5% 长停顿），
+  「连点三次」与「滚三屏」各自累积惩罚、不互相抵消；未登记的动作类型回落到 `read`
+  而不是不等待。触达（打招呼 / 发消息 / 同意附件）一律走最慢的 `write` 档。
+- **`session.human_click()`：点击前把指针移过去。** 零位移的点击是最廉价的自动化
+  破绽——真人要先挪鼠标、落点有偏差、按下前还有一瞬停顿。指针沿带抖动的弧线分步
+  移动（`steps` 8-24，偶尔过冲再回修），落点在元素框 25%-75% 内区随机取（不是正中心），
+  指针位置跨动作累积（每次都从原点起步比瞬移更显眼）。拿不到元素框时回落
+  `locator.click()` 并返回 `False`，不假装点过了。
+
 ### Changed
+- **推荐流滚动改用真实滚轮事件。** `window.scrollBy` 是直接改 scrollTop、不产生
+  wheel 事件序列，页面侧能分辨；现在先把指针落进 iframe 区域再 `mouse.wheel`，
+  拿不到 iframe 位置时才回落 JS 滚动。位移改为随机，且 15% 概率回滚——
+  一路向下的匀速定距滚动本身就是采集特征。
 - **UI 通道的风控异常并入 `PlatformRiskError` 体系。** `BossRiskPageDetected` 改为继承
   `PlatformRiskError` 并带 `code = ACCOUNT_RISK`（BOSS 风控页 URL 本身就是
   `verify.html?code=36`），使「页面上看到风控」与「响应码是风控」走同一条终止分支——

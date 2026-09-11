@@ -64,11 +64,12 @@ if not report.ok:
     raise SystemExit(report.reason)
 ```
 
-- 逐会话：点列表条目（姓氏 + 职位名定位）→ 点可见的「同意」按钮（多个同名按钮时
-  取最后一个可见且文本恰为「同意」者，选择器见 `session.selectors.consent_button`）→
-  确认待同意计数减少。
-- **每个会话操作前调 `session.guard()`**：风控或掉线立刻终止本轮。
-- **节奏**：一次一个会话、间隔 ≥ 3 秒；每轮写操作总数 ≤ 3。
+- 逐会话：`session.human_click(列表条目)` → `session.human_click(同意按钮, kind="write")`
+  （多个同名按钮时取最后一个可见且文本恰为「同意」者，选择器见
+  `session.selectors.consent_button`）→ 确认待同意计数减少。
+- **一律用 `human_click`**：内部已含 `guard()`、节律等待、指针轨迹。同意是写动作，用
+  `write` 档。不要自己 sleep。
+- **每轮写操作总数 ≤ 3**，一次一个会话。
 
 ### 6. 下载
 
