@@ -21,6 +21,10 @@
   `BossSessionLoggedOut` 刻意不并入：掉线是登录态问题，不该被执行器当成风控停批。
 
 ### Added
+- 找回 squash 建仓时掉的 4 个招聘者测试文件（`test_recruiter_platform.py` /
+  `test_recruiter_client.py` / `test_recruiter_commands.py` /
+  `test_recruiter_endpoints.py`），补上 `BossRecruiterClient`、招聘者命令链路与
+  `recruiter_endpoints` 契约的覆盖，共 +59 项。
 - **调试浏览器支持子 profile 选择**。`scripts/launch_boss_browser.py` 启动前探测
   user-data-dir 下已有的子 profile（判据是目录里有 Chrome 写的 `Preferences`，
   空目录不算），按最近使用排序列出，让用户选复用哪个或新开一个；
