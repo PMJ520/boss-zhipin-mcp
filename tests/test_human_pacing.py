@@ -16,26 +16,14 @@ from boss_agent_cli.automation.human_pacing import (
 	aim_pause_seconds,
 	point_in_box,
 	pointer_path,
+	sample_delay,
 	scroll_delta,
 )
 
 BOX = {"x": 100.0, "y": 200.0, "width": 80.0, "height": 40.0}
 
 
-class RecordingThrottle:
-	def __init__(self, span: tuple[float, float]) -> None:
-		self.span = span
-		self.waits = 0
-		self.marks = 0
-
-	def wait(self) -> None:
-		self.waits += 1
-
-	def mark(self) -> None:
-		self.marks += 1
-
-
-# ── 节律分档 ────────────────────────────────────────────────────
+# ── 间隔采样：右偏 + 硬边界 ────────────────────────────────────
 
 
 def test_outreach_is_paced_slower_than_reading():
@@ -43,46 +31,40 @@ def test_outreach_is_paced_slower_than_reading():
 	assert ACTION_DELAYS["write"][0] > ACTION_DELAYS["click"][0] > ACTION_DELAYS["read"][0]
 
 
-def test_each_kind_gets_its_own_throttle():
-	"""连点三次和滚三屏应各自累积突发惩罚，不互相抵消。"""
-	made: list[RecordingThrottle] = []
-
-	def factory(span):
-		throttle = RecordingThrottle(span)
-		made.append(throttle)
-		return throttle
-
-	pacer = ActionPacer(throttle_factory=factory)
-	pacer.wait("scroll")
-	pacer.wait("scroll")
-	pacer.wait("write")
-
-	by_span = {t.span: t for t in made}
-	assert by_span[ACTION_DELAYS["scroll"]].waits == 2
-	assert by_span[ACTION_DELAYS["write"]].waits == 1
+def test_delay_never_leaves_the_declared_span():
+	"""两端都是硬边界——这正是改用区间采样要解决的问题。"""
+	rng = random.Random(21)
+	for kind, span in ACTION_DELAYS.items():
+		samples = [sample_delay(span, rng) for _ in range(20000)]
+		assert min(samples) >= span[0], kind
+		assert max(samples) <= span[1], kind
 
 
-def test_unknown_kind_still_waits():
-	"""未登记的动作类型宁可慢，不可不等。"""
-	made: list[RecordingThrottle] = []
-	pacer = ActionPacer(throttle_factory=lambda span: made.append(RecordingThrottle(span)) or made[-1])
+def test_delay_is_right_skewed_not_uniform():
+	"""均匀分布是平的：等 11 秒和等 49 秒一样常见，没人这样操作。"""
+	rng = random.Random(22)
+	span = ACTION_DELAYS["write"]
+	samples = sorted(sample_delay(span, rng) for _ in range(20000))
 
-	pacer.wait("never-registered")
+	median = samples[len(samples) // 2]
+	midpoint = (span[0] + span[1]) / 2
+	assert median < midpoint, "右偏意味着中位数应当落在区间中点左侧"
 
-	assert sum(t.waits for t in made) == 1
+
+def test_delay_still_reaches_the_long_tail():
+	"""偶尔的长停顿要保留——走神、认真读、被打断。"""
+	rng = random.Random(23)
+	span = ACTION_DELAYS["write"]
+	samples = [sample_delay(span, rng) for _ in range(20000)]
+
+	assert max(samples) > span[0] + (span[1] - span[0]) * 0.8
 
 
-def test_mark_records_on_the_same_kind():
-	made: dict[tuple[float, float], RecordingThrottle] = {}
+def test_delay_is_not_constant():
+	rng = random.Random(24)
+	span = ACTION_DELAYS["click"]
 
-	def factory(span):
-		made[span] = RecordingThrottle(span)
-		return made[span]
-
-	pacer = ActionPacer(throttle_factory=factory)
-	pacer.mark("click")
-
-	assert made[ACTION_DELAYS["click"]].marks == 1
+	assert len({round(sample_delay(span, rng), 6) for _ in range(500)}) > 450
 
 
 # ── 落点 ────────────────────────────────────────────────────────
@@ -203,7 +185,7 @@ def test_aim_pause_is_short_but_present():
 	assert len(set(pauses)) > 50
 
 
-# ── 硬地板：随机不等于偶尔很快 ──────────────────────────────────
+# ── 节律：间隔约束，不是固定睡眠 ────────────────────────────────
 
 
 class FakeClock:
@@ -216,116 +198,109 @@ class FakeClock:
 	def sleep(self, seconds: float) -> None:
 		self.t += max(0.0, seconds)
 
-
-class FixedThrottle:
-	"""每次固定睡 ``amount`` 秒，用来构造「高斯采样过快」的情形。"""
-
-	def __init__(self, span: tuple[float, float], clock: FakeClock, amount: float) -> None:
-		self.span = span
-		self._clock = clock
-		self._amount = amount
-
-	def wait(self) -> None:
-		self._clock.sleep(self._amount)
-
-	def mark(self) -> None:
-		return None
+	def advance(self, seconds: float) -> None:
+		"""模拟调用方在两次动作之间自己花掉的时间。"""
+		self.t += seconds
 
 
-def _floored_pacer(clock: FakeClock, amount: float, seed: int = 0) -> ActionPacer:
-	return ActionPacer(
-		throttle_factory=lambda span: FixedThrottle(span, clock, amount),
-		rng=random.Random(seed),
-		time_fn=clock.now,
-		sleep_fn=clock.sleep,
-	)
+def _paced(clock: FakeClock, seed: int = 0) -> ActionPacer:
+	return ActionPacer(rng=random.Random(seed), time_fn=clock.now, sleep_fn=clock.sleep)
 
 
-def test_floor_tops_up_a_too_fast_sample():
-	"""高斯有尾巴，两次触达之间隔 0.8 秒比匀速 8 秒更像机器。"""
+def test_first_action_of_a_kind_is_not_delayed():
+	"""没有「上一次」可比时凭空等待只是浪费。"""
 	clock = FakeClock()
-	pacer = _floored_pacer(clock, amount=0.8)
 
-	pacer.wait("write")
+	_paced(clock).wait("write")
+
+	assert clock.t == 0.0
+
+
+def test_gap_between_two_actions_respects_the_lower_bound():
+	clock = FakeClock()
+	pacer = _paced(clock)
+	low = ACTION_DELAYS["write"][0]
+
 	pacer.mark("write")
 	start = clock.t
 	pacer.wait("write")
 
-	assert clock.t - start >= ACTION_DELAYS["write"][0]
+	assert clock.t - start >= low
 
 
-def test_floor_never_breached_across_many_actions():
+def test_gap_never_breaches_the_bounds_across_many_actions():
+	"""旧实现（高斯 + 事后补地板）这里会有约 2% 的样本跌破下限。"""
 	clock = FakeClock()
-	pacer = _floored_pacer(clock, amount=0.5, seed=99)
-	floor = ACTION_DELAYS["write"][0]
+	pacer = _paced(clock, seed=99)
+	low, high = ACTION_DELAYS["write"]
 
 	gaps = []
 	previous = None
-	for _ in range(300):
+	for _ in range(500):
 		pacer.wait("write")
 		pacer.mark("write")
 		if previous is not None:
 			gaps.append(clock.t - previous)
 		previous = clock.t
 
-	assert min(gaps) >= floor
+	assert min(gaps) >= low
+	assert max(gaps) <= high
 
 
-def test_floor_does_not_pile_up_exactly_on_the_boundary():
-	"""一律补到恰好等于下限会堆出尖峰，那本身就是可测的伪影。"""
+def test_time_already_spent_by_the_caller_counts():
+	"""AI 评估卡片花了很久就不该再白等——约束的是间隔，不是额外睡眠。"""
 	clock = FakeClock()
-	pacer = _floored_pacer(clock, amount=0.5, seed=7)
+	pacer = _paced(clock)
 
-	gaps = []
-	previous = None
-	for _ in range(200):
-		pacer.wait("write")
-		pacer.mark("write")
-		if previous is not None:
-			gaps.append(round(clock.t - previous, 6))
-		previous = clock.t
-
-	assert len(set(gaps)) > len(gaps) * 0.9, "补足后的间隔应当仍然分散"
-
-
-def test_slow_samples_are_left_alone():
-	"""已经够慢的就不该再补——地板是下限，不是目标值。"""
-	clock = FakeClock()
-	pacer = _floored_pacer(clock, amount=40.0)
-
-	pacer.wait("write")
 	pacer.mark("write")
+	clock.advance(ACTION_DELAYS["write"][1] + 10)  # 比上限还久
 	start = clock.t
 	pacer.wait("write")
 
-	assert clock.t - start == 40.0
+	assert clock.t == start, "已经隔得够久了，不该再睡"
 
 
-def test_first_action_of_a_kind_is_not_delayed():
-	"""没有「上一次」可比时不该凭空等待。"""
+def test_partial_wait_only_tops_up_the_difference():
 	clock = FakeClock()
-	pacer = _floored_pacer(clock, amount=0.5)
+	pacer = _paced(clock, seed=3)
+	low, high = ACTION_DELAYS["write"]
 
+	pacer.mark("write")
+	clock.advance(low / 2)
+	start = clock.t
 	pacer.wait("write")
 
-	assert clock.t == 0.5
+	slept = clock.t - start
+	assert 0 < slept <= high - low / 2
 
 
-def test_floors_are_tracked_per_kind():
-	"""滚动的地板不该被触达的地板拖慢，反之亦然。"""
+def test_each_kind_keeps_its_own_clock():
+	"""滚动的节奏不该被触达的节奏拖慢，反之亦然。"""
 	clock = FakeClock()
-	pacer = _floored_pacer(clock, amount=0.5)
+	pacer = _paced(clock)
 
-	pacer.wait("write")
 	pacer.mark("write")
 	start = clock.t
-	pacer.wait("scroll")  # 另一档的首次动作，不受 write 的地板影响
+	pacer.wait("scroll")  # scroll 档还没有过动作
 
-	assert clock.t - start == 0.5
+	assert clock.t == start
 
 
-def test_floor_matches_the_declared_lower_bound():
+def test_unknown_kind_falls_back_to_read_not_to_zero():
+	"""未登记的动作类型宁可慢，不可不等。"""
+	clock = FakeClock()
+	pacer = _paced(clock)
+
+	pacer.mark("never-registered")
+	start = clock.t
+	pacer.wait("never-registered")
+
+	assert clock.t - start >= ACTION_DELAYS["read"][0]
+	assert pacer.span_for("never-registered") == ACTION_DELAYS["read"]
+
+
+def test_span_for_reports_the_declared_bounds():
 	pacer = ActionPacer()
 
 	for kind, span in ACTION_DELAYS.items():
-		assert pacer.floor_for(kind) == span[0]
+		assert pacer.span_for(kind) == span

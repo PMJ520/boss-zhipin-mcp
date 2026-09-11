@@ -130,8 +130,11 @@ session = attach_recruiter_surface(cdp_url="http://127.0.0.1:9222", surface=SURF
 4. **点击一律用 `session.human_click(locator, kind=...)`，不要直接 `locator.click()`。**
    它会把指针沿带抖动的轨迹移过去、落点在元素框内随机偏移（不是正中心）、
    按下前有瞬时停顿。零位移的点击是最廉价的自动化破绽。
-   `kind` 决定节奏档位：`read`（2-8s）< `click`（5-12s）< `write`（8-20s）——
+   `kind` 决定节奏档位（两端都是硬边界，区间内右偏随机）：
+   `read` 3-15s < `scroll` 4-18s < `click` 6-25s < `write` **10-50s** ——
    打招呼、发消息这类**触达一律用 `write`**，不可撤回的动作慢比快值钱。
+   节律约束的是「两次动作之间至少隔多久」，你评估卡片花掉的时间是算数的，
+   不会在已经隔够之后再白等一轮。
    两个动作之间要留白时用 `session.pause("read")`，不要自己 `time.sleep`：
    各档位有独立的高斯延迟 + 突发惩罚，自己 sleep 等于绕过节律器。
 

@@ -71,7 +71,7 @@ cards = session.collect_recommend_cards(max_cards=MAX_CARDS)
 
 ```python
 button = card.locator("button:has-text('打招呼')")
-session.human_click(button, kind="write")   # 触达档：指针轨迹 + 8-20 秒间隔
+session.human_click(button, kind="write")   # 触达档：指针轨迹 + 10-50 秒间隔
 ```
 
 - `human_click` 内部已经做了：动作前后 `guard()`、节律等待、指针移动、随机落点。
