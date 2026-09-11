@@ -12,13 +12,16 @@ from __future__ import annotations
 
 import math
 import random
+import time
 from dataclasses import dataclass
+from typing import Callable
 
 from boss_agent_cli.api.throttle import RequestThrottle
 
 __all__ = [
 	"ACTION_DELAYS",
 	"ActionPacer",
+	"FLOOR_JITTER",
 	"BACKTRACK_CHANCE",
 	"SCROLL_BACKTRACK_RANGE",
 	"SCROLL_FORWARD_RANGE",
@@ -31,7 +34,14 @@ __all__ = [
 
 Point = tuple[float, float]
 
-#: 各类动作的间隔档位（秒），传给 ``RequestThrottle`` 做高斯采样。
+#: 各类动作的间隔档位 ``(硬下限, 上界)``，秒。
+#:
+#: ``RequestThrottle`` 把这个区间当成**均值与标准差**（mean=中点、std=区间/4），
+#: 所以采样是一条有尾巴的钟形曲线——实测 ``write`` 档均值 14.2s，但约 2.2% 的样本
+#: 低于 8s，20 万次采样里出现过 0.8s。两次触达之间偶尔隔 0.8 秒比匀速 8 秒更糟，
+#: 所以 ``ActionPacer`` 在高斯之上再压一道**硬地板**（见 ``FLOOR_JITTER``）：
+#: 随机保留，但永远不会比下限更快。
+#:
 #: 比 API 通道的 (1.5, 3.0) 明显放慢：UI 动作对应真人的看、想、点。
 #: ``write`` 最慢——触达不可撤回，慢比快值钱。
 ACTION_DELAYS: dict[str, tuple[float, float]] = {
@@ -53,6 +63,11 @@ BACKTRACK_CHANCE = 0.15
 #: 点击前的瞄准停顿范围（秒）。指针到位后人还要认一下再按。
 AIM_PAUSE_RANGE = (0.12, 0.45)
 
+#: 触地反弹的抖动上限（秒）。被地板截断的样本如果一律补到恰好等于下限，
+#: 会在下限处堆出一根尖峰（比如一堆精确的 8.000s）——那本身就是可测的伪影。
+#: 把它们摊到 ``[下限, 下限+FLOOR_JITTER]`` 上，分布仍然平滑。
+FLOOR_JITTER = 1.5
+
 
 @dataclass(frozen=True)
 class _Kind:
@@ -63,11 +78,16 @@ class _Kind:
 
 
 class ActionPacer:
-	"""按动作类型分档的节律器。
+	"""按动作类型分档的节律器，高斯随机 + 硬地板。
 
 	每个 kind 有独立的 ``RequestThrottle``（高斯延迟 + 突发惩罚 + 5% 长停顿），
 	所以「连点三次」和「滚三屏」各自累积各自的突发惩罚，不会互相抵消。
 	未登记的 kind 回落到 ``read`` 档，而不是不等待——宁可慢，不可漏。
+
+	地板是必须的：高斯分布有尾巴，``write`` 档实测约 2.2% 的样本会落到 8s 以下、
+	极端能到 1s 内。随机的意义是「不规整」，不是「偶尔很快」——两次触达之间隔
+	0.8 秒比匀速 8 秒更像机器。所以同类动作的实际间隔不足下限时补足，
+	并叠一个 ``FLOOR_JITTER`` 抖动，免得在下限处堆出一根尖峰。
 	"""
 
 	def __init__(
@@ -75,11 +95,19 @@ class ActionPacer:
 		delays: dict[str, tuple[float, float]] | None = None,
 		*,
 		throttle_factory=RequestThrottle,
+		rng: random.Random | None = None,
+		time_fn: Callable[[], float] = time.monotonic,
+		sleep_fn: Callable[[float], None] = time.sleep,
 	) -> None:
 		self._delays = dict(delays or ACTION_DELAYS)
 		self._kinds: dict[str, _Kind] = {
 			name: _Kind(name, throttle_factory(span)) for name, span in self._delays.items()
 		}
+		self._rng = rng or random.Random()
+		self._now = time_fn
+		self._sleep = sleep_fn
+		# 单调时钟：系统时间被改（NTP 校正、跨时区）不该让地板失效。
+		self._last_action: dict[str, float] = {}
 
 	def _kind(self, name: str) -> _Kind:
 		kind = self._kinds.get(name)
@@ -87,13 +115,29 @@ class ActionPacer:
 			kind = self._kinds.get("read") or next(iter(self._kinds.values()))
 		return kind
 
+	def floor_for(self, kind: str) -> float:
+		"""该档位的硬下限，即声明区间的下界。"""
+		return self._delays[self._kind(kind).name][0]
+
 	def wait(self, kind: str) -> None:
-		"""阻塞到该类动作可以执行。"""
-		self._kind(kind).throttle.wait()
+		"""阻塞到该类动作可以执行：先高斯，再补足地板。"""
+		resolved = self._kind(kind)
+		resolved.throttle.wait()
+
+		last = self._last_action.get(resolved.name)
+		if last is None:
+			# 该档位的第一次动作，没有「上一次」可比，不补。
+			return
+		target = self._delays[resolved.name][0] + self._rng.uniform(0.0, FLOOR_JITTER)
+		shortfall = target - (self._now() - last)
+		if shortfall > 0:
+			self._sleep(shortfall)
 
 	def mark(self, kind: str) -> None:
 		"""记录该类动作刚刚发生。"""
-		self._kind(kind).throttle.mark()
+		resolved = self._kind(kind)
+		resolved.throttle.mark()
+		self._last_action[resolved.name] = self._now()
 
 
 def point_in_box(box: dict[str, float], rng: random.Random | None = None) -> Point:

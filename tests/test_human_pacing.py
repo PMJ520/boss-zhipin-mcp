@@ -201,3 +201,131 @@ def test_aim_pause_is_short_but_present():
 
 	assert all(0.05 < p < 1.0 for p in pauses)
 	assert len(set(pauses)) > 50
+
+
+# ── 硬地板：随机不等于偶尔很快 ──────────────────────────────────
+
+
+class FakeClock:
+	def __init__(self) -> None:
+		self.t = 0.0
+
+	def now(self) -> float:
+		return self.t
+
+	def sleep(self, seconds: float) -> None:
+		self.t += max(0.0, seconds)
+
+
+class FixedThrottle:
+	"""每次固定睡 ``amount`` 秒，用来构造「高斯采样过快」的情形。"""
+
+	def __init__(self, span: tuple[float, float], clock: FakeClock, amount: float) -> None:
+		self.span = span
+		self._clock = clock
+		self._amount = amount
+
+	def wait(self) -> None:
+		self._clock.sleep(self._amount)
+
+	def mark(self) -> None:
+		return None
+
+
+def _floored_pacer(clock: FakeClock, amount: float, seed: int = 0) -> ActionPacer:
+	return ActionPacer(
+		throttle_factory=lambda span: FixedThrottle(span, clock, amount),
+		rng=random.Random(seed),
+		time_fn=clock.now,
+		sleep_fn=clock.sleep,
+	)
+
+
+def test_floor_tops_up_a_too_fast_sample():
+	"""高斯有尾巴，两次触达之间隔 0.8 秒比匀速 8 秒更像机器。"""
+	clock = FakeClock()
+	pacer = _floored_pacer(clock, amount=0.8)
+
+	pacer.wait("write")
+	pacer.mark("write")
+	start = clock.t
+	pacer.wait("write")
+
+	assert clock.t - start >= ACTION_DELAYS["write"][0]
+
+
+def test_floor_never_breached_across_many_actions():
+	clock = FakeClock()
+	pacer = _floored_pacer(clock, amount=0.5, seed=99)
+	floor = ACTION_DELAYS["write"][0]
+
+	gaps = []
+	previous = None
+	for _ in range(300):
+		pacer.wait("write")
+		pacer.mark("write")
+		if previous is not None:
+			gaps.append(clock.t - previous)
+		previous = clock.t
+
+	assert min(gaps) >= floor
+
+
+def test_floor_does_not_pile_up_exactly_on_the_boundary():
+	"""一律补到恰好等于下限会堆出尖峰，那本身就是可测的伪影。"""
+	clock = FakeClock()
+	pacer = _floored_pacer(clock, amount=0.5, seed=7)
+
+	gaps = []
+	previous = None
+	for _ in range(200):
+		pacer.wait("write")
+		pacer.mark("write")
+		if previous is not None:
+			gaps.append(round(clock.t - previous, 6))
+		previous = clock.t
+
+	assert len(set(gaps)) > len(gaps) * 0.9, "补足后的间隔应当仍然分散"
+
+
+def test_slow_samples_are_left_alone():
+	"""已经够慢的就不该再补——地板是下限，不是目标值。"""
+	clock = FakeClock()
+	pacer = _floored_pacer(clock, amount=40.0)
+
+	pacer.wait("write")
+	pacer.mark("write")
+	start = clock.t
+	pacer.wait("write")
+
+	assert clock.t - start == 40.0
+
+
+def test_first_action_of_a_kind_is_not_delayed():
+	"""没有「上一次」可比时不该凭空等待。"""
+	clock = FakeClock()
+	pacer = _floored_pacer(clock, amount=0.5)
+
+	pacer.wait("write")
+
+	assert clock.t == 0.5
+
+
+def test_floors_are_tracked_per_kind():
+	"""滚动的地板不该被触达的地板拖慢，反之亦然。"""
+	clock = FakeClock()
+	pacer = _floored_pacer(clock, amount=0.5)
+
+	pacer.wait("write")
+	pacer.mark("write")
+	start = clock.t
+	pacer.wait("scroll")  # 另一档的首次动作，不受 write 的地板影响
+
+	assert clock.t - start == 0.5
+
+
+def test_floor_matches_the_declared_lower_bound():
+	pacer = ActionPacer()
+
+	for kind, span in ACTION_DELAYS.items():
+		assert pacer.floor_for(kind) == span[0]
