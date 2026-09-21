@@ -35,7 +35,10 @@ python scripts/install_skills.py --list              # 只探测宿主
 python scripts/install_skills.py                     # 部署到探测到的宿主
 python scripts/install_skills.py --host cursor --project .
 python scripts/install_skills.py --dry-run
+python scripts/install_skills.py --package dist/skills   # 打成可上传的压缩包
 ```
+
+`--package` 用于第三方技能平台：平台要求包内是「根目录/SKILL.md」恰好一层，手工压极易错层级（压 `skills/<名称>` 会深一层，进目录压内容会少一层）。脚本按 skill 目录名建唯一顶层目录、剔除 macOS 压缩垃圾，并逐个校验后才算通过。`--package-suffix .skill` 可换后缀。
 
 ## probe_recruiter_chat_frontend.py
 issue #217 — 探测 BOSS 招聘者 chat 页前端 sendMessage JS 入口。脚本注入 WebSocket

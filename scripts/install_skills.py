@@ -10,11 +10,13 @@
     python scripts/install_skills.py --host claude-code
     python scripts/install_skills.py --host cursor --project .
     python scripts/install_skills.py --dry-run
+    python scripts/install_skills.py --package dist/skills   # 打成可上传的压缩包
 """
 
 import argparse
 import shutil
 import sys
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -115,6 +117,55 @@ def install(host: Host, skills: list[Path], dry_run: bool) -> int:
 	return count
 
 
+#: 打包时要排除的垃圾：macOS 的 Finder 压缩会塞 __MACOSX 与 .DS_Store，
+#: 有些平台的校验器把 __MACOSX 也当成一个根目录，于是判定「根目录不止一个」而报错。
+_JUNK_NAMES = {".DS_Store", "Thumbs.db", "__MACOSX", "desktop.ini"}
+_JUNK_SUFFIXES = {".pyc", ".pyo"}
+
+
+def _is_junk(path: Path) -> bool:
+	return path.name in _JUNK_NAMES or path.suffix in _JUNK_SUFFIXES or path.name.startswith("._")
+
+
+def package_skill(skill: Path, out_dir: Path, *, suffix: str = ".zip") -> Path:
+	"""把一个 skill 打成上传用的压缩包。
+
+	第三方技能平台普遍要求压缩包内是 ``根目录/SKILL.md``——**恰好一层**。
+	压 `skills/` 整个目录会变成 `skills/<名称>/SKILL.md`（深一层），
+	进到目录里压内容又会让 SKILL.md 直接落在包根（少一层），两种都会被拒。
+	这里统一以 skill 目录名作为唯一顶层目录写入，并剔除 macOS 的压缩垃圾。
+	"""
+	out_dir.mkdir(parents=True, exist_ok=True)
+	archive = out_dir / f"{skill.name}{suffix}"
+	with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
+		for item in sorted(skill.rglob("*")):
+			if item.is_dir() or _is_junk(item):
+				continue
+			zf.write(item, arcname=f"{skill.name}/{item.relative_to(skill).as_posix()}")
+	return archive
+
+
+def verify_package(archive: Path) -> tuple[bool, str]:
+	"""校验压缩包结构符合「根目录/SKILL.md」，返回 ``(是否合格, 说明)``。"""
+	with zipfile.ZipFile(archive) as zf:
+		names = [n for n in zf.namelist() if not n.endswith("/")]
+	if not names:
+		return False, "压缩包是空的"
+	roots = {n.split("/")[0] for n in names}
+	if len(roots) != 1:
+		return False, f"顶层目录不止一个：{sorted(roots)}"
+	root = roots.pop()
+	if f"{root}/SKILL.md" not in names:
+		depth = (
+			min(n.count("/") for n in names if n.endswith("SKILL.md"))
+			if any(n.endswith("SKILL.md") for n in names)
+			else None
+		)
+		hint = f"SKILL.md 在第 {depth + 1} 层" if depth is not None else "包里没有 SKILL.md"
+		return False, f"{root}/SKILL.md 不存在（{hint}）"
+	return True, f"{root}/SKILL.md"
+
+
 def main() -> int:
 	parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 	parser.add_argument("--list", action="store_true", help="只探测宿主并列出，不写入任何文件")
@@ -122,12 +173,29 @@ def main() -> int:
 	parser.add_argument("--project", type=Path, help="项目级宿主（Cursor / 项目内 Claude Code）的项目根目录")
 	parser.add_argument("--all", action="store_true", help="连未探测到的宿主也一并创建目录并部署")
 	parser.add_argument("--dry-run", action="store_true", help="打印将写入的路径，不实际写入")
+	parser.add_argument("--package", type=Path, metavar="OUT_DIR", help="打成可上传的压缩包，不安装到本机")
+	parser.add_argument("--package-suffix", default=".zip", help="压缩包后缀，部分平台要 .skill（默认 .zip）")
 	args = parser.parse_args()
 
 	skills = discover_skills()
 	if not skills:
 		print(f"未在 {SKILLS_DIR} 找到任何 skill（需要 <名称>/SKILL.md 结构）。", file=sys.stderr)
 		return 1
+
+	if args.package:
+		print(f"打包 {len(skills)} 个 skill 到 {args.package.resolve()}：")
+		failed = False
+		for skill in skills:
+			archive = package_skill(skill, args.package, suffix=args.package_suffix)
+			ok, detail = verify_package(archive)
+			size = archive.stat().st_size / 1024
+			print(f"  {'✓' if ok else '✗'} {archive.name:<34} {size:6.1f} KB  {detail}")
+			failed = failed or not ok
+		if failed:
+			print("\n有压缩包结构不合格，请勿上传。", file=sys.stderr)
+			return 1
+		print("\n每个包内均为「<技能名>/SKILL.md」一层结构，可直接上传。")
+		return 0
 
 	hosts = user_hosts()
 	if args.project:

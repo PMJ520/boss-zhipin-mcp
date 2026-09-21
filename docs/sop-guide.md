@@ -38,7 +38,8 @@ docs/
 → 【你登录 + 切招聘者身份，唯一人工步骤】→ 三连验证 → 收尾报告
 ```
 
-手动安装 Skill 见 [skills/README.md](../skills/README.md)。仓库版 CLI 含
+手动安装 Skill、以及打包上传到第三方技能平台（压缩包需为「根目录/SKILL.md」恰好一层，
+用 `python scripts/install_skills.py --package <目录>` 生成）见 [skills/README.md](../skills/README.md)。仓库版 CLI 含
 `docs/field-notes-2026-09.md` 记录的 4 项实测修复（读后验证仲裁假失败、确认弹层轮询、
 自动打开沟通页、失败信封证据），装法：
 

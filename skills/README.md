@@ -43,6 +43,26 @@ python scripts/install_skills.py             # 部署到探测到的全部宿主
 
 常用参数：`--host <key>` 只装单个宿主、`--all` 连未探测到的也建目录、`--dry-run` 只打印路径。
 
+### 打包上传（第三方技能平台）
+
+平台通常要求压缩包内是 **`根目录/SKILL.md`——恰好一层**，自己压很容易错层级：
+
+```bash
+python scripts/install_skills.py --package dist/skills                    # 出 .zip
+python scripts/install_skills.py --package dist/skills --package-suffix .skill
+```
+
+每个 skill 打一个包，自动剔除 macOS 的 `.DS_Store` / `__MACOSX`（有的校验器会把
+`__MACOSX` 当成第二个根目录而判不合格），打完逐个校验结构并打印结果。
+
+手工压的话注意这两种常见错法：
+
+| 做法 | 包内路径 | 结果 |
+|---|---|---|
+| 在仓库根压 `skills/boss-assistant` | `skills/boss-assistant/SKILL.md` | ✗ 深一层 |
+| 进入目录压里面的内容 | `SKILL.md` | ✗ 少一层 |
+| 进入 `skills/` 再压 `boss-assistant` | `boss-assistant/SKILL.md` | ✓ |
+
 其他宿主：直接把 `SKILL.md` 的内容放进该工具的规则 / 技能目录即可，流程本身与平台无关。
 
 ## UI 动作由代码层承担

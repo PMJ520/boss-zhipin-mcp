@@ -12,6 +12,14 @@
   （`boss_agent_cli.api.zhipin_errors.classify_code_37`）；候选人浏览器通道额外在环境风控上直接终止。
   按错误码分支的下游 Agent 请新增 `ENVIRONMENT_RISK` 终止分支，绝不对其自动登录/刷新/重试。
 
+### Added
+- **`install_skills.py --package`：打出可直接上传第三方技能平台的压缩包。** 平台要求
+  包内是「根目录/SKILL.md」**恰好一层**，手工压极易错层级——在仓库根压
+  `skills/<名称>` 会得到 `skills/<名称>/SKILL.md`（深一层），进目录压内容又会让
+  SKILL.md 落在包根（少一层），两种都被拒而报错信息不区分。脚本按 skill 目录名建
+  唯一顶层目录，剔除 macOS 的 `.DS_Store` / `__MACOSX`（有校验器把 `__MACOSX` 当成
+  第二个根目录），打完逐个校验结构，不合格则非零退出。`--package-suffix` 可换 `.skill`。
+
 ### Changed
 - **入口 Skill 更名为「Boss 专用助手」。** `skills/boss-agent-cli-ops/` →
   `skills/boss-assistant/`，标题与 description 改为对用户展示的「Boss 专用助手」。
