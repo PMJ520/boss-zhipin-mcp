@@ -213,7 +213,7 @@ CLI (Click)
 
 | Skill | 职责 |
 |---|---|
-| `boss-agent-cli-ops` | 环境层：安装、登录、CDP、安全红线 |
+| `boss-assistant`（**Boss 专用助手**） | 总入口 / 环境层：安装、登录、CDP、安全红线 |
 | `boss-candidate-screening` | SOP①：搜索 → 评估 → 收藏（零触达、零付费） |
 | `boss-recommend-greet` | SOP②：推荐流 → 评估 → 达阈值打招呼 |
 | `boss-resume-intake` | SOP③：附件简历巡检 → 下载 → 评估 → 答复 |

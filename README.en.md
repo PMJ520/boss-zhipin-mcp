@@ -215,7 +215,7 @@ across AI hosts:
 
 | Skill | Responsibility |
 |---|---|
-| `boss-agent-cli-ops` | Environment layer: install, login, CDP, safety limits |
+| `boss-assistant` (**Boss 专用助手**) | Entry point / environment layer: install, login, CDP, safety limits |
 | `boss-candidate-screening` | SOP 1: search → evaluate → bookmark (no outreach, no payment) |
 | `boss-recommend-greet` | SOP 2: recommendation feed → evaluate → greet above threshold |
 | `boss-resume-intake` | SOP 3: attachment resume sweep → download → evaluate → reply |

@@ -1,14 +1,20 @@
 ---
-name: boss-agent-cli-ops
-description: boss-agent-cli（命令 `boss`）的安装部署、登录验证与安全红线，Windows / macOS / Linux 通用。当用户要求"安装 boss-agent-cli / 配置初始化约束 / 重装环境 / 登录 BOSS"时应用，也作为三条招聘 SOP（screening、recommend-greet、resume-intake）的共同前置。
+name: boss-assistant
+description: Boss 专用助手 —— BOSS 直聘招聘工作的总入口，管环境与安全边界：boss-agent-cli（命令 `boss`）的安装部署、登录验证、CDP 调试浏览器与安全红线，Windows / macOS / Linux 通用。当用户要求"安装 Boss 专用助手 / 安装 boss-agent-cli / 配置初始化约束 / 重装环境 / 登录 BOSS"时应用，也作为三条招聘 SOP（screening、recommend-greet、resume-intake）的共同前置。
 ---
 
-# boss-agent-cli 环境与安全边界
+# Boss 专用助手（环境与安全边界）
 
 **版本 1.0.0**
 
-本 Skill 管**环境与安全**：安装、登录、CDP、安全红线，以及三条业务 SOP 共享的通用约定。
-业务流程见 `boss-candidate-screening` / `boss-recommend-greet` / `boss-resume-intake`。
+「Boss 专用助手」是这套招聘工具的**总入口**，管**环境与安全**：安装、登录、CDP、
+安全红线，以及三条业务 SOP 共享的通用约定。向用户自称时用「Boss 专用助手」。
+具体业务流程见 `boss-candidate-screening` / `boss-recommend-greet` / `boss-resume-intake`
+——它们都以本 Skill 为前置。
+
+> 目录名与 frontmatter 的 `name` 用 `boss-assistant`：Claude Code 只接受
+> 小写字母与连字符的 skill 名，中文目录名它识别不了；对用户展示的名字走标题与
+> description，两个宿主因此都能正常加载。
 
 不改动 boss-agent-cli 原生能力；CLI 未实现的功能走平台 UI 的免费通道，不绕平台风控。
 **命令报错或行为异常先查 `docs/field-notes-2026-09.md`**（10 项实测记录与补丁说明）。

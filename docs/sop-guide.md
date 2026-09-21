@@ -8,7 +8,7 @@
 ```
 skills/
 ├── README.md                          ← 安装、宿主适配、平台支持
-├── boss-agent-cli-ops/SKILL.md        ← 环境层：安装 + 登录 + 安全红线 + 通用约定
+├── boss-assistant/SKILL.md            ← 「Boss 专用助手」总入口：安装 + 登录 + 安全红线 + 通用约定
 ├── boss-candidate-screening/SKILL.md  ← SOP①：搜索 → 评估 → 收藏（零触达）
 ├── boss-recommend-greet/SKILL.md      ← SOP②：推荐流 → 评估 → 达阈值打招呼
 └── boss-resume-intake/SKILL.md        ← SOP③：附件简历巡检 → 下载 → 评估 → 答复
@@ -28,7 +28,7 @@ docs/
 
 ## 安装
 
-一句话交给 AI 助手即可，它会按 `boss-agent-cli-ops` 的一站式流程逐步执行，
+一句话交给 AI 助手即可，它会按 `boss-assistant` 的一站式流程逐步执行，
 每步验证通过再进行下一步：
 
 > **「帮我安装下这个仓库并配置初始化约束」**
@@ -62,7 +62,7 @@ boss --version
 | **产物** | Markdown（可选 PDF）筛选报告 | 会话清单 + 打招呼名单 | 简历 PDF 库 + 评估 + 进度文件 |
 | **可定时** | — | — | ✅ 含定时巡检规则 |
 
-## 通用约定（三条 SOP 共享，完整版见 boss-agent-cli-ops）
+## 通用约定（三条 SOP 共享，完整版见 boss-assistant）
 
 1. **前置体检四连**：CDP 存活 → 登录态 → 招聘者身份 → 风控页三查
    （`verify.html` / `_security_check` 出现即停手转人工）。
@@ -84,4 +84,4 @@ boss --version
 - **命令报错 / 行为异常** → [docs/field-notes-2026-09.md](field-notes-2026-09.md)（症状对照表）
 - **CLI 通用排障** → [docs/troubleshooting.md](troubleshooting.md)
 - **Cookie / CDP / patchright / 请求频率 / 接口漂移** → [docs/platform-risk.md](platform-risk.md)
-- **重装环境** → `boss-agent-cli-ops` 的一站式安装流程
+- **重装环境** → `boss-assistant` 的一站式安装流程

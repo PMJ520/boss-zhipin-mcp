@@ -1,18 +1,20 @@
 # 招聘 SOP Agent Skill
 
 本目录随仓库分发 4 个 Agent Skill，把 BOSS 直聘招聘者侧的实战流程固化成可复用的 SOP。
+入口是 **「Boss 专用助手」**（`boss-assistant`）—— 装好后对 AI 说「用 Boss 专用助手」
+即可；它负责环境与安全边界，再按任务转到三条业务 SOP。
 `skills/<名称>/SKILL.md` 是唯一真源，各 AI 宿主的副本由 `scripts/install_skills.py` 分发。
 
 ## 四个 Skill
 
 | Skill | 层次 | 职责 | 含触达动作 |
 |---|---|---|:--:|
-| [`boss-agent-cli-ops`](boss-agent-cli-ops/SKILL.md) | 环境层 | 安装、登录、CDP、安全红线，以及三条 SOP 共享的通用约定 | — |
+| [`boss-assistant`](boss-assistant/SKILL.md)<br>**Boss 专用助手** | 总入口 / 环境层 | 安装、登录、CDP、安全红线，以及三条 SOP 共享的通用约定 | — |
 | [`boss-candidate-screening`](boss-candidate-screening/SKILL.md) | SOP ① | 关键词搜索 → 评估打分 → UI 免费收藏 → 报告 | ❌ 零触达零付费 |
 | [`boss-recommend-greet`](boss-recommend-greet/SKILL.md) | SOP ② | 推荐流滚动抓取 → 卡片评估 → 达阈值打招呼 | ✅ 需授权 |
 | [`boss-resume-intake`](boss-resume-intake/SKILL.md) | SOP ③ | 会话巡检 → 索要简历 → 同意 → 下载 PDF → 评估 → 答复 | ✅ 需授权 |
 
-三条业务 SOP 都以 `boss-agent-cli-ops` 为前置：前置体检、硬过滤口径、防风控节奏、
+三条业务 SOP 都以 `boss-assistant` 为前置：前置体检、硬过滤口径、防风控节奏、
 防重复铁律、付费边界、数据留存这些共享约定只写在 ops 里，SOP 只写各自的差异。
 
 **触发语**：
@@ -79,7 +81,7 @@ UI 选择器与风控行为未做等量实测，首次在非 Windows 环境跑 S
 
 ## 前提条件
 
-1. 已安装 `boss` CLI 并装好浏览器内核（见 `boss-agent-cli-ops` 的一站式安装流程）。
+1. 已安装 `boss` CLI 并装好浏览器内核（见 `boss-assistant` 的一站式安装流程）。
 2. 调试浏览器已启动且 CDP 就绪：`curl http://127.0.0.1:9222/json/version`。
 3. 已登录 BOSS 且切换到**招聘者身份**：`boss --role recruiter hr jobs list` 能列出职位。
 

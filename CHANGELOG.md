@@ -12,6 +12,13 @@
   （`boss_agent_cli.api.zhipin_errors.classify_code_37`）；候选人浏览器通道额外在环境风控上直接终止。
   按错误码分支的下游 Agent 请新增 `ENVIRONMENT_RISK` 终止分支，绝不对其自动登录/刷新/重试。
 
+### Changed
+- **入口 Skill 更名为「Boss 专用助手」。** `skills/boss-agent-cli-ops/` →
+  `skills/boss-assistant/`，标题与 description 改为对用户展示的「Boss 专用助手」。
+  目录名与 frontmatter 的 `name` 保持小写字母加连字符：Claude Code 只接受这种格式的
+  skill 名，中文目录名它识别不了；展示名走标题与 description，于是 Claude Code 与
+  千问办公都能正常加载。三条业务 SOP 的名字不变，它们对入口的引用已同步更新。
+
 ### Added
 - **动作节律与指针轨迹下沉到代码**（`automation/human_pacing.py`）。此前 UI 动作的
   间隔只写在 SOP 散文里（「≥8 秒」），靠 AI 每轮自己 `sleep`——没有代码保障，漏一次
@@ -75,7 +82,7 @@
   点不动」提前成开工前红灯。
 - `automation/selectors_base.py`：`SelectorGroup` / `SelectorHealthReport` 抽出供两个
   平台共用（`zhilian_selectors` 原样再导出，调用方入口不变）。
-- **招聘 SOP Skill 随仓库分发**：`skills/` 下 4 个 Agent Skill（`boss-agent-cli-ops`
+- **招聘 SOP Skill 随仓库分发**：`skills/` 下 4 个 Agent Skill（`boss-assistant`
   环境层 + 三条业务 SOP），覆盖「找人 → 筛选 → 触达 → 收简历 → 答复」全漏斗。
   安装、宿主适配与平台支持见 `skills/README.md`，总说明见 `docs/sop-guide.md`。
 - `scripts/install_skills.py`：把 `skills/` 分发到本机 AI 宿主（Claude Code / 千问办公 /
@@ -105,7 +112,7 @@
 - **Skill 跨平台、跨宿主。** 路径从 `%USERPROFILE%\...` 统一为 `~/...`，uv 工具目录改用
   `uv tool dir` 定位而非写死；宿主专属工具名（PDF 提取 / 生成、文件交付）改为「能力 +
   各宿主实现」对照表。三条 SOP 的重复段（前置体检、硬过滤口径、防风控节奏、防重复铁律、
-  付费边界、数据留存）下沉到 `boss-agent-cli-ops`，SOP 只写差异。
+  付费边界、数据留存）下沉到 `boss-assistant`，SOP 只写差异。
 - Skill frontmatter 收敛为 `name` + `description` 两个跨宿主通用键，版本号统一为 1.0.0
   并移入正文。
 - `docs/sop-guide.md` 重写：原文描述的是本地技能包目录结构，引用的
