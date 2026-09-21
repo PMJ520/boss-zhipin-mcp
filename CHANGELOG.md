@@ -19,6 +19,11 @@
   SKILL.md 落在包根（少一层），两种都被拒而报错信息不区分。脚本按 skill 目录名建
   唯一顶层目录，剔除 macOS 的 `.DS_Store` / `__MACOSX`（有校验器把 `__MACOSX` 当成
   第二个根目录），打完逐个校验结构，不合格则非零退出。`--package-suffix` 可换 `.skill`。
+  入口包随包携带 `scripts/launch_boss_browser.py` 与排障记录——只有 SKILL.md 的包起不了
+  调试浏览器也查不了排障，携带之后「装 PyPI 版 CLI → 起浏览器 → 登录 → 干活」不再依赖
+  clone 仓库。仓库仍是唯一真源，携带源文件缺失时打包即报错而不是悄悄少一个文件。
+- 入口 Skill 的 `git clone` 从占位符 `<仓库地址>` 换成真实地址：技能包安装的用户照着
+  执行时，第一步就会卡在不知道去哪拉，而这条路径本地开发时永远走不到。
 
 ### Changed
 - **入口 Skill 更名为「Boss 专用助手」。** `skills/boss-agent-cli-ops/` →

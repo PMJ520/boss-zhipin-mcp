@@ -17,7 +17,9 @@ description: Boss 专用助手 —— BOSS 直聘招聘工作的总入口，管�
 > description，两个宿主因此都能正常加载。
 
 不改动 boss-agent-cli 原生能力；CLI 未实现的功能走平台 UI 的免费通道，不绕平台风控。
-**命令报错或行为异常先查 `docs/field-notes-2026-09.md`**（10 项实测记录与补丁说明）。
+**命令报错或行为异常先查排障记录**（10 项实测记录与补丁说明）：仓库里是
+`docs/field-notes-2026-09.md`，技能包安装的话是本 skill 目录下的
+`reference/field-notes-2026-09.md`。
 
 ## 平台与路径约定
 
@@ -36,8 +38,14 @@ CLI 自身跨平台，数据目录统一是 `~/.boss-agent/`（Windows PowerShel
 用户说「帮我安装并配置初始化约束」时按序执行，**每步验证通过再进行下一步**，
 用户全程只需完成第 8 步的登录。
 
-1. **获取仓库**：`git clone <仓库地址> <本地目录>`（git 直连受限时改用
-   `curl -sL https://codeload.github.com/<owner>/<repo>/tar.gz/refs/heads/master` 下载解压）。
+1. **获取仓库**：`git clone https://github.com/PMJ520/boss-zhipin-mcp.git <本地目录>`
+   （git 直连受限时改用
+   `curl -sL https://codeload.github.com/PMJ520/boss-zhipin-mcp/tar.gz/refs/heads/master`
+   下载解压）。
+   **若你是通过技能包安装的**：`scripts/launch_boss_browser.py` 与排障记录
+   `reference/field-notes-2026-09.md` 已随包带在本 skill 目录下，可跳过本步直接从
+   第 2 步开始，用 PyPI 版 CLI；只有要装含实测修复的仓库版、或要改
+   `boss_selectors.py` 里的选择器时才需要 clone。
 2. **环境探测**（只读）：`python --version`（需 ≥ 3.10）、`python -m uv --version`。
 3. **安装 CLI**：无 uv 则 `python -m pip install --user uv`；优先装仓库版
    `python -m uv tool install --force <仓库目录>`（含实测修复），失败回落
@@ -49,6 +57,7 @@ CLI 自身跨平台，数据目录统一是 `~/.boss-agent/`（Windows PowerShel
 5. **部署 Skill**：`python scripts/install_skills.py`（自动探测 Claude Code / 千问办公 /
    Codex 等宿主；`--list` 先看探测结果，`--host` 指定单个宿主）。
 6. **启动调试浏览器**：`python scripts/launch_boss_browser.py`
+   （技能包安装时该脚本就在本 skill 目录下的 `scripts/` 里）
    （专用持久 Profile；CDP 仅绑 `127.0.0.1:9222`；端口已监听则复用不重复启动）。
    已有多个子 profile 时脚本会列出让用户选；需要一个干净登录态时用 `--new-profile`
    （各 profile Cookie 独立，但共用同一 user-data-dir 与同一个 CDP 端口）。
@@ -183,7 +192,7 @@ SOP 中出现的辅助能力按「能力」描述，各宿主按下表取用；*
 `$(uv tool dir)/boss-agent-cli/bin/python`（Windows 为 `\Scripts\python.exe`），
 CDP 连接由 `attach_recruiter_surface` 内部完成。
 
-## 快速排障索引（详见 docs/field-notes-2026-09.md）
+## 快速排障索引（详见排障记录，路径见开头）
 
 - reply 假失败 / request-resume 不可用 / RECRUITER_CHAT_TAB_REQUIRED → §一
 - 安全验证页挂起（verify.html）→ §二 #5（停手转人工，绝不绕过）

@@ -55,6 +55,20 @@ python scripts/install_skills.py --package dist/skills --package-suffix .skill
 每个 skill 打一个包，自动剔除 macOS 的 `.DS_Store` / `__MACOSX`（有的校验器会把
 `__MACOSX` 当成第二个根目录而判不合格），打完逐个校验结构并打印结果。
 
+**入口包会随包携带依赖文件**，否则只有 SKILL.md 的包起不了调试浏览器、也查不了排障记录：
+
+```
+boss-assistant/
+├── SKILL.md
+├── scripts/launch_boss_browser.py        ← 起 CDP 调试浏览器
+└── reference/field-notes-2026-09.md      ← 10 项实测记录与排障索引
+```
+
+所以**只上传技能包也能用**：装 PyPI 版 CLI → 用包内脚本起浏览器 → 登录 → 干活。
+只有两种情况才需要 clone 仓库：要装含实测修复的仓库版 CLI，或页面改版后要改
+`boss_selectors.py` 里的选择器。三条业务 SOP 不携带额外文件——它们调用的
+`boss_agent_cli.automation.boss_browser` 在 CLI 的 wheel 里，装完就有。
+
 手工压的话注意这两种常见错法：
 
 | 做法 | 包内路径 | 结果 |

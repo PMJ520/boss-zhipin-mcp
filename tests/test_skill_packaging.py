@@ -48,11 +48,12 @@ def _names(archive: Path) -> list[str]:
 
 
 def test_package_puts_skill_md_exactly_one_level_deep(packer, tmp_path):
-	skill = _make_skill(tmp_path, "boss-assistant")
+	# 刻意用不在 BUNDLED_FILES 里的名字，隔离出「最小包」的形状。
+	skill = _make_skill(tmp_path, "plain-skill")
 
 	archive = packer.package_skill(skill, tmp_path / "out")
 
-	assert _names(archive) == ["boss-assistant/SKILL.md"]
+	assert _names(archive) == ["plain-skill/SKILL.md"]
 
 
 def test_package_keeps_reference_files_under_the_same_root(packer, tmp_path):
@@ -147,3 +148,46 @@ def test_verify_accepts_the_required_shape(packer, tmp_path):
 
 	assert ok
 	assert detail == "demo-skill/SKILL.md"
+
+
+# ── 随包携带的依赖文件 ──────────────────────────────────────────
+
+
+def test_entry_skill_bundles_its_runtime_dependencies(packer, tmp_path):
+	"""只有 SKILL.md 的包起不了调试浏览器，也查不了排障记录。"""
+	skills = {s.name: s for s in packer.discover_skills()}
+	archive = packer.package_skill(skills["boss-assistant"], tmp_path / "out")
+
+	names = set(_names(archive))
+
+	assert "boss-assistant/scripts/launch_boss_browser.py" in names
+	assert "boss-assistant/reference/field-notes-2026-09.md" in names
+
+
+def test_bundled_files_keep_the_single_root(packer, tmp_path):
+	"""携带文件不能破坏「根目录/SKILL.md」结构。"""
+	skills = {s.name: s for s in packer.discover_skills()}
+	archive = packer.package_skill(skills["boss-assistant"], tmp_path / "out")
+
+	ok, detail = packer.verify_package(archive)
+
+	assert ok, detail
+	assert {n.split("/")[0] for n in _names(archive)} == {"boss-assistant"}
+
+
+def test_missing_bundled_source_fails_loudly(packer, tmp_path, monkeypatch):
+	"""被携带的仓库文件改名/删除时要打包即报，而不是悄悄少一个文件。"""
+	skill = _make_skill(tmp_path, "demo-skill")
+	monkeypatch.setitem(packer.BUNDLED_FILES, "demo-skill", {"scripts/x.py": "scripts/does-not-exist.py"})
+
+	with pytest.raises(FileNotFoundError):
+		packer.package_skill(skill, tmp_path / "out")
+
+
+def test_entry_skill_carries_a_real_clone_url(packer):
+	"""clone 地址是占位符的话，技能包安装后第一步就走不下去。"""
+	skills = {s.name: s for s in packer.discover_skills()}
+	body = (skills["boss-assistant"] / "SKILL.md").read_text(encoding="utf-8")
+
+	assert "<仓库地址>" not in body
+	assert "https://github.com/PMJ520/boss-zhipin-mcp" in body

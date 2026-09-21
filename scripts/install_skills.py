@@ -117,6 +117,18 @@ def install(host: Host, skills: list[Path], dry_run: bool) -> int:
 	return count
 
 
+#: 打包时额外带进某个 skill 的仓库文件：``{skill 名: {包内路径: 仓库内路径}}``。
+#:
+#: 技能包只有 SKILL.md 的话，「起调试浏览器」和「查排障记录」这两件最常用的事就必须
+#: 先 clone 整个仓库。把它们随包带上，入口 skill 就能自足到「装 CLI → 起浏览器 →
+#: 登录 → 干活」。仓库仍是唯一真源，这里只在打包时复制一份。
+BUNDLED_FILES: dict[str, dict[str, str]] = {
+	"boss-assistant": {
+		"scripts/launch_boss_browser.py": "scripts/launch_boss_browser.py",
+		"reference/field-notes-2026-09.md": "docs/field-notes-2026-09.md",
+	},
+}
+
 #: 打包时要排除的垃圾：macOS 的 Finder 压缩会塞 __MACOSX 与 .DS_Store，
 #: 有些平台的校验器把 __MACOSX 也当成一个根目录，于是判定「根目录不止一个」而报错。
 _JUNK_NAMES = {".DS_Store", "Thumbs.db", "__MACOSX", "desktop.ini"}
@@ -142,6 +154,11 @@ def package_skill(skill: Path, out_dir: Path, *, suffix: str = ".zip") -> Path:
 			if item.is_dir() or _is_junk(item):
 				continue
 			zf.write(item, arcname=f"{skill.name}/{item.relative_to(skill).as_posix()}")
+		for inner, repo_rel in sorted(BUNDLED_FILES.get(skill.name, {}).items()):
+			source = REPO_ROOT / repo_rel
+			if not source.is_file():
+				raise FileNotFoundError(f"{skill.name} 要随包携带 {repo_rel}，但该文件不存在")
+			zf.write(source, arcname=f"{skill.name}/{inner}")
 	return archive
 
 
